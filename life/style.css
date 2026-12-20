@@ -73,17 +73,19 @@ input:focus { border-color: #6b7280; }
 .half.down { bottom: 0; }
 .half.pressed.up { background: rgba(255,255,255,.14); }
 .half.pressed.down { background: rgba(0,0,0,.18); }
+/* + sits just above the life total and − just below it */
 .half::after {
-  position: absolute; right: 7cqw; font-size: min(14cqh, 9cqw); font-weight: 300; opacity: .35; pointer-events: none;
+  position: absolute; left: 50%; transform: translateX(-50%); line-height: 1;
+  font-size: min(11cqh, 9cqw); font-weight: 300; opacity: .4; pointer-events: none;
 }
-.half.up::after { content: "+"; top: 50%; transform: translateY(-50%); }
-.half.down::after { content: "−"; top: 50%; transform: translateY(-50%); }
+.half.up::after { content: "+"; bottom: calc(min(20cqh, 14cqw) + 1cqh); }
+.half.down::after { content: "−"; top: calc(min(20cqh, 14cqw) + 1cqh); }
 
 .readout {
-  position: absolute; inset: 0 0 0 min(20cqw, 64px); display: flex; flex-direction: column; align-items: center; justify-content: center;
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,.35);
 }
-.life { font-size: min(46cqh, 30cqw); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.life { font-size: min(40cqh, 27cqw); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
 .delta {
   position: absolute; top: 50%; right: 5cqw; transform: translateY(-50%);
   font-size: min(16cqh, 10cqw); font-weight: 600; opacity: .9; font-variant-numeric: tabular-nums;
@@ -127,7 +129,9 @@ input:focus { border-color: #6b7280; }
 .gtiles { flex: 1; display: flex; gap: 4px; min-height: 0; }
 .tile { flex: 1 1 0; position: relative; border-radius: 10px; overflow: hidden; background: #2a2e36; min-width: 0; min-height: 0; container-type: size; }
 .group.owned .tile { background: rgba(0,0,0,.28); }
-.tile .half::after { right: 6cqw; font-size: min(22cqh, 18cqw); }
+.tile .half::after { font-size: min(16cqh, 18cqw); }
+.tile .half.up::after { bottom: auto; top: 6cqh; }
+.tile .half.down::after { top: auto; bottom: 6cqh; }
 .tile .tinfo { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.4); }
 .tile .tval { font-size: min(40cqh, 42cqw); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .tile .tlabel { font-size: clamp(8px, min(15cqh, 15cqw), 13px); font-weight: 600; opacity: .9; max-width: 94%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
@@ -165,8 +169,7 @@ input:focus { border-color: #6b7280; }
   padding: 16px; -webkit-overflow-scrolling: touch;
 }
 .sheet.narrow { max-width: 380px; display: flex; flex-direction: column; gap: 14px; }
-.sheet header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.sheet.narrow header { margin-bottom: 0; }
+.sheet header { display: flex; justify-content: space-between; align-items: center; position: sticky; top: -16px; z-index: 2; background: #15171c; margin: -16px -16px 2px; padding: 16px 16px 10px; }
 .sheet header h2 { margin: 0; font-size: 20px; text-transform: none; letter-spacing: 0; color: #fff; }
 .close { background: #fff; color: #0e0f12; border-radius: 999px; padding: 0 18px; min-height: 38px; font-weight: 700; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -206,4 +209,11 @@ button.confirming { background: #b3261e; }
 .swatches button.grad { background: var(--c); }
 #edit { display: block; padding: 0; container-type: size; }
 #editStage { display: flex; align-items: center; justify-content: center; padding: 12px; }
-.sheet.narrow header { position: sticky; top: -16px; z-index: 2; background: #15171c; margin: -16px -16px 0; padding: 16px 16px 10px; }
+.sheet.narrow header { margin-bottom: -6px; }
+/* a name the menu button would cover moves to that player's left */
+.panel.shift .namebtn { left: 24%; max-width: 40%; }
+.panel.shift .badges { right: 52%; }
+.chip small:only-child, .chip small:has(+ span:empty) { font-size: .85em; opacity: .9; }
+.chip span:empty { display: none; }
+.panel.shiftr .namebtn { left: 76%; max-width: 40%; }
+.panel.shiftr .badges { left: 52%; }

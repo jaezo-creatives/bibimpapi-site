@@ -266,21 +266,19 @@ function placeMenuButton() {
   const cells = $$('.cell', board);
   if (!cells.length) return;
   const B = board.getBoundingClientRect();
-  const avoid = $$('.namebtn, .chip, .badge', board).map(e => e.getBoundingClientRect()).filter(r => r.width && r.height);
-  // names can be edited to be longer, so always keep clear of the middle of each panel's top edge too
-  const L = currentLayout();
-  cells.forEach((cell, i) => {
-    const r = cell.getBoundingClientRect(), rot = L.seats[i][4], side = Math.abs(rot) === 90;
-    const half = 0.3 * (side ? r.height : r.width), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    const x = rot === 90 ? r.right : rot === -90 ? r.left : cx, y = rot === 0 ? r.top : rot === 180 ? r.bottom : cy;
-    avoid.push(side ? { left: x - 1, right: x + 1, top: y - half, bottom: y + half } : { left: x - half, right: x + half, top: y - 1, bottom: y + 1 });
-  });
+  // Aim for the middle of the table. Counter chips are avoided; a name that would sit under
+  // the button is moved to its own player's left instead (see the end of this function).
+  const panels = $$('.panel', board);
+  panels.forEach(pn => pn.classList.remove('shift', 'shiftr'));
+  const avoid = $$('.chip', board).map(e => e.getBoundingClientRect()).filter(r => r.width && r.height);
   const lines = [];
   for (const cell of cells) {
     const r = cell.getBoundingClientRect();
     lines.push([r.left, r.top, r.right, r.top], [r.left, r.bottom, r.right, r.bottom], [r.left, r.top, r.left, r.bottom], [r.right, r.top, r.right, r.bottom]);
   }
   const cx = B.left + B.width / 2, cy = B.top + B.height / 2, edge = 34;
+  // Covering a name costs a little (it can step aside) unless its panel is too narrow to make room.
+  const names = panels.map(pn => ({ r: $('.namebtn', pn).getBoundingClientRect(), cost: pn.clientWidth < 260 ? 1e6 : 60 }));
   let best = null, bestD = Infinity;
   // pad = button radius plus breathing room; relax it rather than give up when the table is crowded
   for (const pad of [30, 24, 12]) {
@@ -291,9 +289,24 @@ function placeMenuButton() {
       const x = x1 + (x2 - x1) * s / steps, y = y1 + (y2 - y1) * s / steps;
       if (x < B.left + edge || x > B.right - edge || y < B.top + edge || y > B.bottom - edge) continue;
       if (avoid.some(r => x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad)) continue;
-      const d = Math.hypot(x - cx, y - cy) - (x > cx || y > cy ? 0.5 : 0);
+      let d = Math.hypot(x - cx, y - cy) - (x > cx || y > cy ? 0.5 : 0);
+      let extra = 0;
+      for (const { r, cost } of names) if (x > r.left - 29 && x < r.right + 29 && y > r.top - 29 && y < r.bottom + 29) extra = Math.max(extra, cost);
+      d += extra;
+      if (d >= 1e6) continue;
       if (d < bestD) { bestD = d; best = [x, y]; }
     }
+    }
+  }
+  if (best) {
+    const [x, y] = best, pad = 29;
+    for (const pn of panels) {
+      const hit = () => $$('.namebtn, .badge', pn).some(e => {
+        const r = e.getBoundingClientRect();
+        return x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad;
+      });
+      // step aside to the player's left, or to their right if the button is on the left
+      if (hit()) { pn.classList.add('shift'); if (hit()) pn.classList.replace('shift', 'shiftr'); }
     }
   }
   btn.classList.toggle('corner', !best);
@@ -465,7 +478,7 @@ function chipList(p) {
   const list = [];
   if (state.settings.commander && state.players.length > 1) {
     const m = maxCmd(p);
-    list.push({ id: 'cmd', open: 'cmd', sym: 'CMD', val: m, warn: m >= 21 });
+    list.push({ id: 'cmd', open: 'cmd', sym: 'CMD', val: '', warn: m >= 21 });
   }
   for (const c of COUNTERS) {
     const v = p.c[c.k] || 0;
