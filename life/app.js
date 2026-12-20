@@ -15,7 +15,7 @@ const COUNTERS = [
   { k: 'exp', label: 'Experience', sym: 'XP' },
   { k: 'rad', label: 'Rad', sym: 'RAD' },
 ];
-const LAYOUT_LABEL = { sides: 'Sides', ends: 'All around', face: 'Face to face', same: 'Same side' };
+const ORIENTS = ['auto', '0', '180', '90', '-90']; // auto = everyone faces their own edge of the table
 const COALESCE_MS = 2000;
 const HOLD_MS = 400;
 
@@ -38,7 +38,7 @@ function rand(n) { // integer in [0, n)
 function defaults() {
   return {
     screen: 'setup',
-    settings: { count: 4, teams: 2, thg: false, life: 40, commander: true, lifeTouched: false, cmdTouched: false, cmdLife: true, layout: 'sides' },
+    settings: { count: 4, teams: 2, thg: false, life: 40, commander: true, lifeTouched: false, cmdTouched: false, cmdLife: true, layout: '', orient: 'auto' },
     players: [], monarch: null, initiative: null, day: '', log: [], undo: [],
   };
 }
@@ -188,57 +188,60 @@ function toggleFlag(pid, flag) {
 }
 
 /* ---------- Layout ---------- */
+// Layout kinds: full, stack (one above the other), cols (side by side), rows (single column),
+// grid (pairs along the long edges), grid-bl/br/tl/tr (a grid with that corner left empty),
+// bottom / top (a grid plus one player at that end), ends (a player at both ends).
 function layoutOptions(n) {
-  if (n === 1) return ['same'];
-  if (n === 2) return ['face', 'same'];
-  const o = ['sides'];
-  if (n % 2 === 0) o.push('ends');
-  o.push('same');
+  if (n === 1) return ['full'];
+  if (n === 2) return ['stack', 'cols'];
+  if (n % 2 === 0) return ['grid', 'ends'];
+  const o = ['bottom', 'top', 'grid-bl', 'grid-br', 'grid-tl', 'grid-tr'];
+  if (n === 3) o.push('rows');
   return o;
 }
 function layoutKind(n) {
   const opts = layoutOptions(n);
   return opts.includes(state.settings.layout) ? state.settings.layout : opts[0];
 }
-// Returns { cols, rows, seats } where cols/rows are fr sizes and each seat is [row, col, rowSpan, colSpan, rotation].
-// Layouts are written for a portrait screen and turned a quarter turn for landscape, except "same side".
-function buildLayout(n, kind, landscape) {
-  if (kind === 'same') {
-    const perRow = landscape ? Math.ceil(n / (n <= 3 ? 1 : 2)) : (n <= 3 ? 1 : 2);
-    const rows = Math.ceil(n / perRow);
-    const seats = [];
-    for (let i = 0; i < n; i++) {
-      const last = i === n - 1, room = perRow - (i % perRow);
-      seats.push([Math.floor(i / perRow), i % perRow, 1, last ? room : 1, 0]);
-    }
-    return { cols: Array(perRow).fill(1), rows: Array(rows).fill(1), seats };
+// Returns { cols, rows, seats, blank }: cols/rows are fr sizes, each seat is [row, col, rowSpan, colSpan, rotation]
+// and blank is the [row, col] of an empty corner, if any. Layouts are written for a portrait screen and
+// turned a quarter turn for landscape. orient 'auto' faces each player towards their own edge;
+// any other value turns every panel the same way.
+function buildLayout(n, kind, landscape, orient = 'auto') {
+  let cols = 2, rows = [], seats = [], blank = null;
+  if (kind === 'full') { cols = 1; rows = [1]; seats = [[0, 0, 1, 1, 0]]; }
+  else if (kind === 'stack') { cols = 1; rows = [1, 1]; seats = [[1, 0, 1, 1, 0], [0, 0, 1, 1, 180]]; }
+  else if (kind === 'rows') { cols = 1; rows = Array(n).fill(1); for (let i = 0; i < n; i++) seats.push([i, 0, 1, 1, 0]); }
+  else if (kind === 'cols') { rows = [1]; seats = [[0, 0, 1, 1, 90], [0, 1, 1, 1, -90]]; }
+  else {
+    const top = kind === 'top' || kind === 'ends', bottom = kind === 'bottom' || kind === 'ends';
+    const corner = kind.startsWith('grid-') ? kind.slice(5) : '';
+    const side = (n - top - bottom + (corner ? 1 : 0)) / 2, off = top ? 1 : 0;
+    const end = side === 1 && !(top && bottom) ? 1 : 0.8;
+    rows = [...(top ? [end] : []), ...Array(side).fill(1), ...(bottom ? [end] : [])];
+    if (corner) blank = [corner[0] === 't' ? 0 : side - 1, corner[1] === 'l' ? 0 : 1];
+    const free = (r, c) => !(blank && blank[0] === r && blank[1] === c);
+    // clockwise round the table, starting from the bottom
+    if (bottom) seats.push([off + side, 0, 1, 2, 0]);
+    for (let r = side - 1; r >= 0; r--) if (free(r, 0)) seats.push([off + r, 0, 1, 1, 90]);
+    if (top) seats.push([0, 0, 1, 2, 180]);
+    for (let r = 0; r < side; r++) if (free(r, 1)) seats.push([off + r, 1, 1, 1, -90]);
   }
-  let rows, seats = [], cols = 2;
-  if (kind === 'face') { cols = 1; rows = [1, 1]; seats = [[1, 0, 1, 1, 0], [0, 0, 1, 1, 180]]; }
-  else if (kind === 'ends') { // one player at each end, the rest along the long edges
-    const side = (n - 2) / 2;
-    rows = [0.8, ...Array(side).fill(1), 0.8];
-    seats.push([side + 1, 0, 1, 2, 0]);
-    for (let r = side; r >= 1; r--) seats.push([r, 0, 1, 1, 90]);
-    seats.push([0, 0, 1, 2, 180]);
-    for (let r = 1; r <= side; r++) seats.push([r, 1, 1, 1, -90]);
-  } else { // sides: everyone along the long edges, plus the bottom end when the count is odd
-    const side = Math.floor(n / 2), odd = n % 2 === 1;
-    rows = Array(side).fill(1);
-    if (odd) rows.push(side === 1 ? 1 : 0.8);
-    for (let r = side - 1; r >= 0; r--) seats.push([r, 0, 1, 1, 90]);
-    for (let r = 0; r < side; r++) seats.push([r, 1, 1, 1, -90]);
-    if (odd) seats.push([side, 0, 1, 2, 0]);
+  let L = { cols: Array(cols).fill(1), rows, seats, blank };
+  if (landscape && n > 1) {
+    const turn = { 90: 0, '-90': 180, 0: -90, 180: 90 };
+    L = {
+      cols: rows, rows: L.cols, blank: blank && [cols - blank[1] - 1, blank[0]],
+      seats: seats.map(([r, c, rs, cs, rot]) => [cols - c - cs, r, cs, rs, turn[rot]]),
+    };
   }
-  const colFr = Array(cols).fill(1);
-  if (!landscape) return { cols: colFr, rows, seats };
-  const turn = { 90: 0, '-90': 180, 0: -90, 180: 90 };
-  return { cols: rows, rows: colFr, seats: seats.map(([r, c, rs, cs, rot]) => [cols - c - cs, r, cs, rs, turn[rot]]) };
+  if (orient !== 'auto') L.seats = L.seats.map(([r, c, rs, cs]) => [r, c, rs, cs, +orient]);
+  return L;
 }
 const isLandscape = () => innerWidth > innerHeight;
 function currentLayout() {
   const n = state.players.length;
-  return buildLayout(n, layoutKind(n), isLandscape());
+  return buildLayout(n, layoutKind(n), isLandscape(), ORIENTS.includes(state.settings.orient) ? state.settings.orient : 'auto');
 }
 const seatRotation = i => currentLayout().seats[i][4];
 
@@ -257,6 +260,12 @@ function applyLayout() {
     panel.style.setProperty('--rot', rot + 'deg');
     panel.classList.toggle('side', Math.abs(rot) === 90);
   });
+  $$('.blank', board).forEach(b => b.remove());
+  if (L.blank) {
+    const b = el('div', 'blank');
+    b.style.gridArea = `${L.blank[0] + 1} / ${L.blank[1] + 1}`;
+    board.append(b);
+  }
   placeMenuButton();
 }
 // Put the menu button on a line between panels, as near the middle as possible
@@ -280,6 +289,8 @@ function placeMenuButton() {
   // Covering a name costs a little (it can step aside) unless its panel is too narrow to make room.
   const names = panels.map(pn => ({ r: $('.namebtn', pn).getBoundingClientRect(), cost: pn.clientWidth < 260 ? 1e6 : 60 }));
   let best = null, bestD = Infinity;
+  const blank = $('.blank', board); // an empty corner is the natural home for the button
+  if (blank) { const r = blank.getBoundingClientRect(); best = [r.left + r.width / 2, r.top + r.height / 2]; }
   // pad = button radius plus breathing room; relax it rather than give up when the table is crowded
   for (const pad of [30, 24, 12]) {
     if (best) break;
@@ -315,24 +326,39 @@ function placeMenuButton() {
 }
 function layoutButtons(container, n, onPick) {
   container.textContent = '';
-  const cur = layoutKind(n);
+  const cur = layoutKind(n), orient = state.settings.orient;
+  const edge = { 0: 'borderBottomWidth', 180: 'borderTopWidth', 90: 'borderLeftWidth', '-90': 'borderRightWidth' };
+  const kinds = el('div', 'layouts');
   for (const kind of layoutOptions(n)) {
     const b = el('button', kind === cur ? 'on' : '');
-    const L = buildLayout(n, kind, false);
+    b.dataset.kind = kind;
+    const L = buildLayout(n, kind, false, orient);
     const mini = el('div', 'mini');
     mini.style.gridTemplateColumns = L.cols.map(x => x + 'fr').join(' ');
     mini.style.gridTemplateRows = L.rows.map(x => x + 'fr').join(' ');
     for (const [r, c, rs, cs, rot] of L.seats) {
       const i = el('i');
       i.style.gridArea = `${r + 1} / ${c + 1} / span ${rs} / span ${cs}`;
-      // the thick edge marks where that player sits
-      i.style[{ 0: 'borderBottomWidth', 180: 'borderTopWidth', 90: 'borderLeftWidth', '-90': 'borderRightWidth' }[rot]] = '3px';
+      i.style[edge[rot]] = '3px'; // the thick edge is the bottom of that player's panel
       mini.append(i);
     }
-    b.append(mini, el('span', '', LAYOUT_LABEL[kind]));
+    if (L.blank) { const i = el('i', 'gap'); i.style.gridArea = `${L.blank[0] + 1} / ${L.blank[1] + 1}`; mini.append(i); }
+    b.append(mini);
     b.addEventListener('click', () => { state.settings.layout = kind; save(); onPick(); });
-    container.append(b);
+    kinds.append(b);
   }
+  // which way the numbers face
+  const turns = el('div', 'orients');
+  for (const o of ORIENTS) {
+    const b = el('button', o === orient ? 'on' : '');
+    b.dataset.orient = o;
+    if (o === 'auto') b.textContent = 'Auto';
+    else { const g = el('span', 'glyph', '40'); g.style.transform = `rotate(${o}deg)`; b.append(g); }
+    b.setAttribute('aria-label', o === 'auto' ? 'Each player faces their own edge' : `All numbers turned ${o} degrees`);
+    b.addEventListener('click', () => { state.settings.orient = o; save(); onPick(); });
+    turns.append(b);
+  }
+  container.append(kinds, turns);
 }
 
 /* ---------- Board rendering ---------- */
