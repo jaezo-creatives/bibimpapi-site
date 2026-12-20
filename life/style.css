@@ -217,3 +217,4 @@ button.confirming { background: #b3261e; }
 .chip span:empty { display: none; }
 .panel.shiftr .namebtn { left: 76%; max-width: 40%; }
 .panel.shiftr .badges { left: 52%; }
+.chip small:empty { display: none; }
