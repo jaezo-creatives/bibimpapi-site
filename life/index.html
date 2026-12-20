@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Life Tracker</title>
+<meta name="theme-color" content="#0e0f12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Life Tracker">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Setup screen -->
+<main id="setup" hidden>
+  <div class="setup-card">
+    <h1>Life Tracker</h1>
+
+    <section>
+      <h2>Players</h2>
+      <div class="seg" id="countSeg"></div>
+    </section>
+
+    <section>
+      <h2>Starting life</h2>
+      <div class="seg" id="lifeSeg"></div>
+      <label class="inline">Custom
+        <input id="lifeCustom" type="number" inputmode="numeric" min="1" max="999" placeholder="e.g. 60">
+      </label>
+    </section>
+
+    <section>
+      <label class="switch">
+        <input id="cmdToggle" type="checkbox">
+        <span>Track commander damage</span>
+      </label>
+    </section>
+
+    <button id="startBtn" class="primary">Start game</button>
+    <button id="resumeBtn" class="ghost" hidden>Back to current game</button>
+  </div>
+</main>
+
+<!-- Game screen -->
+<main id="game" hidden>
+  <div id="board"></div>
+  <button id="menuBtn" aria-label="Menu"><span id="menuIcon"></span></button>
+</main>
+
+<!-- Menu sheet -->
+<div id="menu" class="scrim" hidden>
+  <div class="sheet">
+    <header>
+      <h2>Tools</h2>
+      <button class="close" data-close>Done</button>
+    </header>
+
+    <div id="rollOut" class="roll-out"><span class="roll-main">–</span><span class="roll-sub">Roll a die or flip a coin</span></div>
+    <div class="grid4" id="diceRow"></div>
+
+    <h3>Table</h3>
+    <div class="grid2">
+      <button id="pickBtn">Random player</button>
+      <button id="rollOffBtn">Roll-off (d20 each)</button>
+    </div>
+
+    <h3>Day / Night</h3>
+    <div class="seg" id="daySeg">
+      <button data-day="">Off</button>
+      <button data-day="day">Day</button>
+      <button data-day="night">Night</button>
+    </div>
+
+    <h3>Game</h3>
+    <div class="grid3">
+      <button id="undoBtn">Undo</button>
+      <button id="resetBtn" data-confirm="Reset life?">Reset</button>
+      <button id="newBtn">New game</button>
+    </div>
+    <label class="switch small">
+      <input id="cmdLifeToggle" type="checkbox">
+      <span>Commander damage also reduces life</span>
+    </label>
+
+    <h3>History</h3>
+    <ol id="log" class="log"></ol>
+  </div>
+</div>
+
+<!-- Player edit sheet -->
+<div id="edit" class="scrim" hidden>
+  <div class="sheet narrow" id="editCard">
+    <header>
+      <h2>Player</h2>
+      <button class="close" data-close>Done</button>
+    </header>
+    <input id="editName" type="text" maxlength="16" autocomplete="off" autocapitalize="words" placeholder="Name">
+    <div id="editColors" class="swatches"></div>
+    <label class="switch small" id="editPartnerRow">
+      <input id="editPartner" type="checkbox">
+      <span>Two commanders (partner / background)</span>
+    </label>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
