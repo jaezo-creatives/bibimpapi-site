@@ -22,8 +22,12 @@
     <h1>Life Tracker</h1>
 
     <section>
-      <h2>Players</h2>
+      <h2 id="countLabel">Players</h2>
       <div class="seg" id="countSeg"></div>
+      <label class="switch small">
+        <input id="thgToggle" type="checkbox">
+        <span>Two-Headed Giant (teams of two)</span>
+      </label>
     </section>
 
     <section>
@@ -39,6 +43,11 @@
         <input id="cmdToggle" type="checkbox">
         <span>Track commander damage</span>
       </label>
+    </section>
+
+    <section>
+      <h2>Layout</h2>
+      <div class="layouts" id="layoutSeg"></div>
     </section>
 
     <button id="startBtn" class="primary">Start game</button>
@@ -69,6 +78,9 @@
       <button id="rollOffBtn">Roll-off (d20 each)</button>
     </div>
 
+    <h3>Layout</h3>
+    <div class="layouts" id="menuLayoutSeg"></div>
+
     <h3>Day / Night</h3>
     <div class="seg" id="daySeg">
       <button data-day="">Off</button>
@@ -94,17 +106,27 @@
 
 <!-- Player edit sheet -->
 <div id="edit" class="scrim" hidden>
+  <div class="stage" id="editStage">
   <div class="sheet narrow" id="editCard">
     <header>
       <h2>Player</h2>
       <button class="close" data-close>Done</button>
     </header>
-    <input id="editName" type="text" maxlength="16" autocomplete="off" autocapitalize="words" placeholder="Name">
+    <div id="editHeads"></div>
+    <h3>Colour</h3>
     <div id="editColors" class="swatches"></div>
-    <label class="switch small" id="editPartnerRow">
-      <input id="editPartner" type="checkbox">
-      <span>Two commanders (partner / background)</span>
-    </label>
+    <h3>Background image</h3>
+    <div class="grid2">
+      <label class="filebtn">Upload photo<input id="bgFile" type="file" accept="image/*" hidden></label>
+      <button id="bgClear">Remove image</button>
+    </div>
+    <form id="artForm" class="inline">
+      <input id="artQuery" type="text" autocomplete="off" autocapitalize="off" placeholder="Search card art, e.g. Atraxa">
+      <button class="close" type="submit">Search</button>
+    </form>
+    <div id="artMsg" class="roll-sub"></div>
+    <div id="artResults" class="art-grid"></div>
+  </div>
   </div>
 </div>
 

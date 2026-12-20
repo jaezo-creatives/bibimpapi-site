@@ -1,8 +1,13 @@
 'use strict';
 
-const STORE_KEY = 'lifetracker.v1';
-const COLORS = ['#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b'];
-const LIFE_PRESETS = [20, 25, 30, 40];
+const STORE_KEY = 'lifetracker.v2';
+const COLORS = [
+  '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
+  // mana-flavoured gradients: plains, island, swamp, mountain, forest
+  'linear-gradient(160deg, #b9a877, #8d7b4a)', 'linear-gradient(160deg, #1f6fb5, #0d2f63)', 'linear-gradient(160deg, #4a3b57, #15101c)',
+  'linear-gradient(160deg, #c9442a, #6b1608)', 'linear-gradient(160deg, #2f8a4c, #0f3a22)',
+];
+const LIFE_PRESETS = [20, 30, 40, 60];
 const DICE = [4, 6, 8, 10, 12, 20, 100];
 const COUNTERS = [
   { k: 'poison', label: 'Poison', sym: 'Φ' },
@@ -10,8 +15,9 @@ const COUNTERS = [
   { k: 'exp', label: 'Experience', sym: 'XP' },
   { k: 'rad', label: 'Rad', sym: 'RAD' },
 ];
+const LAYOUT_LABEL = { sides: 'Sides', ends: 'All around', face: 'Face to face', same: 'Same side' };
 const COALESCE_MS = 2000;
-const HOLD_MS = 450;
+const HOLD_MS = 400;
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -32,7 +38,7 @@ function rand(n) { // integer in [0, n)
 function defaults() {
   return {
     screen: 'setup',
-    settings: { count: 4, life: 40, commander: true, touched: false, cmdLife: true },
+    settings: { count: 4, teams: 2, thg: false, life: 40, commander: true, lifeTouched: false, cmdTouched: false, cmdLife: true, layout: 'sides' },
     players: [], monarch: null, initiative: null, day: '', log: [], undo: [],
   };
 }
@@ -40,44 +46,71 @@ let state = load();
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (s && s.settings && Array.isArray(s.players)) return Object.assign(defaults(), s);
+    if (s && s.settings && Array.isArray(s.players)) {
+      const d = defaults();
+      return Object.assign(d, s, { settings: Object.assign(d.settings, s.settings) });
+    }
   } catch (e) { /* fall through to defaults */ }
   return defaults();
 }
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* storage full or blocked */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
+}
+
+const seatCount = () => (state.settings.thg ? state.settings.teams : state.settings.count);
+const poisonLimit = () => (state.settings.thg ? 15 : 10);
+const pname = p => p.heads.map(h => h.name).join(' & ');
+// every commander a player or team brings: one per head, two when that head has a partner
+function commanders(p) {
+  const out = [], team = p.heads.length > 1;
+  p.heads.forEach((h, i) => {
+    if (!h.partner) return out.push({ key: i + 'a', label: h.name, short: h.name });
+    ['a', 'b'].forEach((slot, j) => {
+      const named = (h.cmdNames || [])[j] || '', tag = j ? 'B' : 'A';
+      const label = named || `${h.name} ${tag}`;
+      out.push({ key: i + slot, label, short: team ? label : named || tag });
+    });
+  });
+  return out;
 }
 
 function newGame() {
-  const { count, life } = state.settings;
+  const s = state.settings, n = seatCount(), heads = s.thg ? 2 : 1;
   const prev = state.players;
-  state.players = Array.from({ length: count }, (_, i) => ({
-    id: i,
-    name: prev[i] ? prev[i].name : `Player ${i + 1}`,
-    color: prev[i] ? prev[i].color : COLORS[i % COLORS.length],
-    partner: prev[i] ? prev[i].partner : false,
-    life, cmd: {}, c: {},
-  }));
-  state.monarch = state.initiative = null;
-  state.day = '';
-  state.log = []; state.undo = [];
-  pending = null;
+  state.players = Array.from({ length: n }, (_, i) => {
+    const old = prev[i];
+    return {
+      id: i,
+      heads: old && old.heads.length === heads ? old.heads
+        : Array.from({ length: heads }, (_, h) => ({ name: s.thg ? `P${i * 2 + h + 1}` : `Player ${i + 1}`, partner: false })),
+      color: old ? old.color : COLORS[i % 10],
+      bg: old ? old.bg : null,
+      life: s.life, cmd: {}, c: {},
+    };
+  });
+  clearGame();
 }
 function resetGame() {
   for (const p of state.players) { p.life = state.settings.life; p.cmd = {}; p.c = {}; }
+  clearGame();
+}
+function clearGame() {
   state.monarch = state.initiative = null;
   state.day = '';
   state.log = []; state.undo = [];
   pending = null;
 }
 
-const isDead = p => p.life <= 0 || (p.c.poison || 0) >= 10 || Object.values(p.cmd).some(v => v >= 21);
+const isDead = p => p.life <= 0 || (p.c.poison || 0) >= poisonLimit() || Object.values(p.cmd).some(v => v >= 21);
 const maxCmd = p => Math.max(0, ...Object.values(p.cmd));
 
 /* ---------- History / undo ---------- */
 let pending = null; // { key, entry, t } — the log entry still being added to
 function snapshot() {
-  return JSON.stringify({ players: state.players, monarch: state.monarch, initiative: state.initiative, logLen: state.log.length });
+  return JSON.stringify({
+    players: state.players.map(p => ({ life: p.life, cmd: p.cmd, c: p.c })),
+    monarch: state.monarch, initiative: state.initiative, logLen: state.log.length,
+  });
 }
 function openEntry(key, pid, what, from) {
   const now = Date.now();
@@ -94,7 +127,6 @@ function undo() {
   const snap = state.undo.pop();
   if (!snap) return;
   const s = JSON.parse(snap);
-  // keep names/colours as they are now; restore only game values
   s.players.forEach((sp, i) => {
     const p = state.players[i];
     if (p) { p.life = sp.life; p.cmd = sp.cmd; p.c = sp.c; }
@@ -114,9 +146,10 @@ function getVal(p, act, key) {
 function describe(act, key) {
   if (act === 'life') return 'life';
   if (act === 'cmd') {
-    const [from, idx] = key.split(':').map(Number);
-    const src = state.players[from];
-    return `cmdr damage from ${src ? src.name : '?'}${src && src.partner ? (idx ? ' B' : ' A') : ''}`;
+    const [from, ck] = key.split(':');
+    const src = state.players[+from];
+    const c = src && commanders(src).find(c => c.key === ck);
+    return `cmdr damage from ${c ? c.label : '?'}`;
   }
   if (key.startsWith('tax')) return 'commander tax';
   const c = COUNTERS.find(c => c.k === key);
@@ -147,80 +180,145 @@ function apply(pid, act, key, d) {
   save(); refresh();
 }
 function toggleFlag(pid, flag) {
-  const p = state.players[pid];
   const had = state[flag] === pid;
   openEntry(`${pid}|flag|${flag}|${Date.now()}`, pid, had ? `lost ${flag}` : `became ${flag === 'monarch' ? 'the monarch' : 'initiative holder'}`, null);
   state[flag] = had ? null : pid;
   pending = null;
   save(); refresh();
-  return p;
 }
 
 /* ---------- Layout ---------- */
-// Seats are described for a portrait screen: [row, col, rowSpan, colSpan, rotation].
-// Players sit along the two long edges, plus one at the bottom end when the count is odd.
-function layoutFor(n) {
-  if (n === 1) return { cols: 1, rows: [1], seats: [[0, 0, 1, 1, 0]], menu: null };
-  if (n === 2) return { cols: 1, rows: [1, 1], seats: [[1, 0, 1, 1, 0], [0, 0, 1, 1, 180]], menu: 0.5 };
-  const side = Math.floor(n / 2), odd = n % 2 === 1;
-  const rows = Array(side).fill(1);
-  if (odd) rows.push(side === 1 ? 1 : 0.8);
-  const seats = [];
-  for (let r = side - 1; r >= 0; r--) seats.push([r, 0, 1, 1, 90]);  // left edge, bottom to top
-  for (let r = 0; r < side; r++) seats.push([r, 1, 1, 1, -90]);       // right edge, top to bottom
-  if (odd) seats.push([side, 0, 1, 2, 0]);
-  // put the menu button on the row boundary nearest the middle
-  const total = rows.reduce((a, b) => a + b, 0);
-  let acc = 0, best = 0.5, bestDist = 9;
-  for (let i = 0; i < rows.length - 1; i++) {
-    acc += rows[i];
-    const f = acc / total;
-    if (Math.abs(f - 0.5) < bestDist) { bestDist = Math.abs(f - 0.5); best = f; }
+function layoutOptions(n) {
+  if (n === 1) return ['same'];
+  if (n === 2) return ['face', 'same'];
+  const o = ['sides'];
+  if (n % 2 === 0) o.push('ends');
+  o.push('same');
+  return o;
+}
+function layoutKind(n) {
+  const opts = layoutOptions(n);
+  return opts.includes(state.settings.layout) ? state.settings.layout : opts[0];
+}
+// Returns { cols, rows, seats } where cols/rows are fr sizes and each seat is [row, col, rowSpan, colSpan, rotation].
+// Layouts are written for a portrait screen and turned a quarter turn for landscape, except "same side".
+function buildLayout(n, kind, landscape) {
+  if (kind === 'same') {
+    const perRow = landscape ? Math.ceil(n / (n <= 3 ? 1 : 2)) : (n <= 3 ? 1 : 2);
+    const rows = Math.ceil(n / perRow);
+    const seats = [];
+    for (let i = 0; i < n; i++) {
+      const last = i === n - 1, room = perRow - (i % perRow);
+      seats.push([Math.floor(i / perRow), i % perRow, 1, last ? room : 1, 0]);
+    }
+    return { cols: Array(perRow).fill(1), rows: Array(rows).fill(1), seats };
   }
-  return { cols: 2, rows, seats, menu: best };
+  let rows, seats = [], cols = 2;
+  if (kind === 'face') { cols = 1; rows = [1, 1]; seats = [[1, 0, 1, 1, 0], [0, 0, 1, 1, 180]]; }
+  else if (kind === 'ends') { // one player at each end, the rest along the long edges
+    const side = (n - 2) / 2;
+    rows = [0.8, ...Array(side).fill(1), 0.8];
+    seats.push([side + 1, 0, 1, 2, 0]);
+    for (let r = side; r >= 1; r--) seats.push([r, 0, 1, 1, 90]);
+    seats.push([0, 0, 1, 2, 180]);
+    for (let r = 1; r <= side; r++) seats.push([r, 1, 1, 1, -90]);
+  } else { // sides: everyone along the long edges, plus the bottom end when the count is odd
+    const side = Math.floor(n / 2), odd = n % 2 === 1;
+    rows = Array(side).fill(1);
+    if (odd) rows.push(side === 1 ? 1 : 0.8);
+    for (let r = side - 1; r >= 0; r--) seats.push([r, 0, 1, 1, 90]);
+    for (let r = 0; r < side; r++) seats.push([r, 1, 1, 1, -90]);
+    if (odd) seats.push([side, 0, 1, 2, 0]);
+  }
+  const colFr = Array(cols).fill(1);
+  if (!landscape) return { cols: colFr, rows, seats };
+  const turn = { 90: 0, '-90': 180, 0: -90, 180: 90 };
+  return { cols: rows, rows: colFr, seats: seats.map(([r, c, rs, cs, rot]) => [cols - c - cs, r, cs, rs, turn[rot]]) };
 }
-function seatRotation(i) {
+const isLandscape = () => innerWidth > innerHeight;
+function currentLayout() {
   const n = state.players.length;
-  const L = layoutFor(n);
-  const landscape = innerWidth > innerHeight && n > 1;
-  let rot = L.seats[i][4];
-  if (landscape) rot = { 90: 0, '-90': 180, 0: -90, 180: 90 }[rot];
-  return rot;
+  return buildLayout(n, layoutKind(n), isLandscape());
 }
+const seatRotation = i => currentLayout().seats[i][4];
+
 function applyLayout() {
   const board = $('#board');
-  const n = state.players.length;
-  if (!n) return;
-  const L = layoutFor(n);
-  const landscape = innerWidth > innerHeight && n > 1;
+  if (!state.players.length) return;
+  const L = currentLayout();
   const fr = a => a.map(x => `minmax(0, ${x}fr)`).join(' ');
-  const colsFr = Array(L.cols).fill(1);
-  board.style.gridTemplateColumns = fr(landscape ? L.rows : colsFr);
-  board.style.gridTemplateRows = fr(landscape ? colsFr : L.rows);
-  $$('.cell', board).forEach((cell, i) => {
-    const [r, c, rs, cs] = L.seats[i];
-    const rot = seatRotation(i);
-    // landscape = the portrait layout turned a quarter turn anticlockwise
-    cell.style.gridArea = landscape
-      ? `${L.cols - c - cs + 1} / ${r + 1} / span ${cs} / span ${rs}`
-      : `${r + 1} / ${c + 1} / span ${rs} / span ${cs}`;
+  board.style.gridTemplateColumns = fr(L.cols);
+  board.style.gridTemplateRows = fr(L.rows);
+  const cells = $$('.cell', board);
+  cells.forEach((cell, i) => {
+    const [r, c, rs, cs, rot] = L.seats[i];
+    cell.style.gridArea = `${r + 1} / ${c + 1} / span ${rs} / span ${cs}`;
     const panel = cell.firstElementChild;
     panel.style.setProperty('--rot', rot + 'deg');
     panel.classList.toggle('side', Math.abs(rot) === 90);
   });
-  const btn = $('#menuBtn');
-  if (L.menu == null) {
-    btn.classList.add('corner');
-    btn.style.left = ''; btn.style.right = 'max(12px, env(safe-area-inset-right))';
-    btn.style.top = 'max(12px, env(safe-area-inset-top))';
-  } else {
-    btn.classList.remove('corner');
-    btn.style.right = '';
-    const cs = getComputedStyle(board);
-    const pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom), pl = parseFloat(cs.paddingLeft), pr = parseFloat(cs.paddingRight);
-    const w = board.clientWidth - pl - pr, h = board.clientHeight - pt - pb;
-    btn.style.left = (pl + w * (landscape ? L.menu : 0.5)) + 'px';
-    btn.style.top = (pt + h * (landscape ? 0.5 : L.menu)) + 'px';
+  placeMenuButton();
+}
+// Put the menu button on a line between panels, as near the middle as possible
+// without covering anyone's name, badges or counter chips.
+function placeMenuButton() {
+  const btn = $('#menuBtn'), board = $('#board');
+  const cells = $$('.cell', board);
+  if (!cells.length) return;
+  const B = board.getBoundingClientRect();
+  const avoid = $$('.namebtn, .chip, .badge', board).map(e => e.getBoundingClientRect()).filter(r => r.width && r.height);
+  // names can be edited to be longer, so always keep clear of the middle of each panel's top edge too
+  const L = currentLayout();
+  cells.forEach((cell, i) => {
+    const r = cell.getBoundingClientRect(), rot = L.seats[i][4], side = Math.abs(rot) === 90;
+    const half = 0.3 * (side ? r.height : r.width), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const x = rot === 90 ? r.right : rot === -90 ? r.left : cx, y = rot === 0 ? r.top : rot === 180 ? r.bottom : cy;
+    avoid.push(side ? { left: x - 1, right: x + 1, top: y - half, bottom: y + half } : { left: x - half, right: x + half, top: y - 1, bottom: y + 1 });
+  });
+  const lines = [];
+  for (const cell of cells) {
+    const r = cell.getBoundingClientRect();
+    lines.push([r.left, r.top, r.right, r.top], [r.left, r.bottom, r.right, r.bottom], [r.left, r.top, r.left, r.bottom], [r.right, r.top, r.right, r.bottom]);
+  }
+  const cx = B.left + B.width / 2, cy = B.top + B.height / 2, edge = 34;
+  let best = null, bestD = Infinity;
+  // pad = button radius plus breathing room; relax it rather than give up when the table is crowded
+  for (const pad of [30, 24, 12]) {
+    if (best) break;
+    for (const [x1, y1, x2, y2] of lines) {
+    const len = Math.hypot(x2 - x1, y2 - y1), steps = Math.max(1, Math.round(len / 6));
+    for (let s = 0; s <= steps; s++) {
+      const x = x1 + (x2 - x1) * s / steps, y = y1 + (y2 - y1) * s / steps;
+      if (x < B.left + edge || x > B.right - edge || y < B.top + edge || y > B.bottom - edge) continue;
+      if (avoid.some(r => x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad)) continue;
+      const d = Math.hypot(x - cx, y - cy) - (x > cx || y > cy ? 0.5 : 0);
+      if (d < bestD) { bestD = d; best = [x, y]; }
+    }
+    }
+  }
+  btn.classList.toggle('corner', !best);
+  if (best) { btn.style.left = best[0] + 'px'; btn.style.top = best[1] + 'px'; btn.style.right = ''; }
+  else { btn.style.left = ''; btn.style.right = 'max(10px, env(safe-area-inset-right))'; btn.style.top = 'max(10px, env(safe-area-inset-top))'; }
+}
+function layoutButtons(container, n, onPick) {
+  container.textContent = '';
+  const cur = layoutKind(n);
+  for (const kind of layoutOptions(n)) {
+    const b = el('button', kind === cur ? 'on' : '');
+    const L = buildLayout(n, kind, false);
+    const mini = el('div', 'mini');
+    mini.style.gridTemplateColumns = L.cols.map(x => x + 'fr').join(' ');
+    mini.style.gridTemplateRows = L.rows.map(x => x + 'fr').join(' ');
+    for (const [r, c, rs, cs, rot] of L.seats) {
+      const i = el('i');
+      i.style.gridArea = `${r + 1} / ${c + 1} / span ${rs} / span ${cs}`;
+      // the thick edge marks where that player sits
+      i.style[{ 0: 'borderBottomWidth', 180: 'borderTopWidth', 90: 'borderLeftWidth', '-90': 'borderRightWidth' }[rot]] = '3px';
+      mini.append(i);
+    }
+    b.append(mini, el('span', '', LAYOUT_LABEL[kind]));
+    b.addEventListener('click', () => { state.settings.layout = kind; save(); onPick(); });
+    container.append(b);
   }
 }
 
@@ -233,91 +331,152 @@ function halves(act, key, pid) {
     return b;
   });
 }
+function paint(node, p) {
+  node.style.background = p.bg
+    ? `linear-gradient(rgba(0,0,0,.25), rgba(0,0,0,.5)), url("${p.bg.src.replace(/"/g, '%22')}") center / cover`
+    : p.color;
+}
 function renderBoard() {
   const board = $('#board');
   board.textContent = '';
+  closeOverlays();
   for (const p of state.players) {
     const cell = el('div', 'cell');
     const panel = el('div', 'panel');
     panel.dataset.pid = p.id;
-    panel.style.setProperty('--c', p.color);
+    paint(panel, p);
     panel.append(...halves('life', '', p.id));
 
     const readout = el('div', 'readout');
     readout.append(el('div', 'life'), el('div', 'delta'));
     panel.append(readout);
 
-    const name = el('button', 'namebtn', p.name);
+    const name = el('button', 'namebtn', pname(p));
     name.dataset.edit = p.id;
-    panel.append(name, el('div', 'badges'));
-
-    const chips = el('div', 'chips');
-    if (state.settings.commander && state.players.length > 1) {
-      const c = el('button', 'chip'); c.dataset.open = 'cmd'; c.dataset.chip = 'cmd'; chips.append(c);
-    }
-    const po = el('button', 'chip'); po.dataset.open = 'counters'; po.dataset.chip = 'poison'; chips.append(po);
-    const more = el('button', 'chip'); more.dataset.open = 'counters'; more.dataset.chip = 'more'; chips.append(more);
-    panel.append(chips);
+    panel.append(name, el('div', 'badges'), el('div', 'chips'));
+    if (p.bg && p.bg.credit) panel.append(el('div', 'credit', p.bg.credit));
 
     cell.append(panel);
     board.append(cell);
   }
-  applyLayout();
   refresh();
+  applyLayout();
 }
 
+// Commander damage and counters open over the player's own panel. When there are too many
+// commanders to fit there comfortably (partners, Two-Headed Giant) the view takes the whole screen instead.
+const BIG_VIEW_TILES = 4;
 function openOverlay(panel, kind) {
-  closeOverlay(panel);
+  closeOverlays(+panel.dataset.pid);
   const pid = +panel.dataset.pid;
   const me = state.players[pid];
   const ov = el('div', 'overlay');
+  ov.dataset.pid = pid;
   const head = el('header');
-  head.append(el('span', '', kind === 'cmd' ? 'Commander damage taken' : 'Counters'));
+  head.append(el('span', '', kind === 'cmd' ? `Commander damage to ${pname(me)}` : 'Counters'));
   const done = el('button', '', 'Done'); done.dataset.closeOverlay = '1';
   head.append(done);
-  const tiles = el('div', 'tiles');
 
-  const addTile = (act, key, label, color) => {
+  const tile = (act, key, label) => {
     const t = el('div', 'tile');
-    if (color) t.style.setProperty('--tc', color);
     t.append(...halves(act, key, pid));
     const info = el('div', 'tinfo');
     info.append(el('div', 'tlabel', label));
     const v = el('div', 'tval'); v.dataset.val = act; v.dataset.key = key;
     info.append(v);
     t.append(info);
-    tiles.append(t);
+    return t;
   };
-  const addToggle = (flag, label) => {
+  const toggle = (flag, label) => {
     const t = el('div', 'tile toggle'); t.dataset.flagTile = flag;
     const b = el('button'); b.dataset.flag = flag;
     b.append(el('span', '', label), el('small'));
-    t.append(b); tiles.append(t);
+    t.append(b);
+    return t;
   };
 
+  // groups: [{ title, color, tiles }] — one per opponent for commander damage
+  const groups = [];
   if (kind === 'cmd') {
     for (const o of state.players) {
       if (o.id === pid) continue;
-      if (o.partner) { addTile('cmd', `${o.id}:0`, o.name + ' A', o.color); addTile('cmd', `${o.id}:1`, o.name + ' B', o.color); }
-      else addTile('cmd', `${o.id}:0`, o.name, o.color);
+      const cs = commanders(o);
+      groups.push({ title: cs.length > 1 ? pname(o) : '', owner: o, tiles: cs.map(c => tile('cmd', `${o.id}:${c.key}`, c.short)) });
     }
   } else {
-    for (const c of COUNTERS) addTile('c', c.k, c.label);
+    const all = COUNTERS.map(c => tile('c', c.k, c.label));
     if (state.settings.commander) {
-      if (me.partner) { addTile('c', 'tax0', 'Tax A'); addTile('c', 'tax1', 'Tax B'); }
-      else addTile('c', 'tax0', 'Cmdr tax');
+      const mine = commanders(me);
+      for (const c of mine) all.push(tile('c', 'tax' + c.key, mine.length === 1 ? 'Cmdr tax' : 'Tax ' + c.short));
     }
-    addToggle('monarch', 'Monarch');
-    addToggle('initiative', 'Initiative');
+    all.push(toggle('monarch', 'Monarch'), toggle('initiative', 'Initiative'));
+    for (const t of all) groups.push({ title: '', tiles: [t] });
   }
-  const n = tiles.children.length;
-  tiles.style.gridTemplateColumns = `repeat(${n <= 4 ? n : Math.ceil(n / 2)}, minmax(0, 1fr))`;
-  ov.append(head, tiles);
-  panel.append(ov);
+  const total = groups.reduce((n, g) => n + g.tiles.length, 0);
+  // Stay inside the panel only if every tile can be a comfortable tap target there.
+  const rot = seatRotation(pid), side = Math.abs(rot) === 90;
+  const fits = (w, h) => Math.max(1, Math.floor(w / 72)) * Math.max(1, Math.floor((h - 44) / 62));
+  const big = (kind === 'cmd' && total > BIG_VIEW_TILES) || total > fits(panel.clientWidth, panel.clientHeight);
+  const width = big ? (side ? innerHeight : innerWidth) : panel.clientWidth;
+
+  // spread the groups over as many rows as the width needs, keeping each opponent's commanders together
+  const rowCount = Math.ceil(total / Math.max(2, Math.floor(width / 72)));
+  const rows = [[]];
+  let acc = 0;
+  for (const g of groups) {
+    if (rows.length < rowCount && acc > 0 && acc + g.tiles.length / 2 > total / rowCount) { rows.push([]); acc = 0; }
+    rows[rows.length - 1].push(g); acc += g.tiles.length;
+  }
+  const body = el('div', 'groups');
+  for (const row of rows) {
+    const r = el('div', 'grow');
+    for (const g of row) {
+      const box = el('div', 'group' + (g.owner ? ' owned' : ''));
+      box.style.flexGrow = g.tiles.length;
+      if (g.owner) paint(box, g.owner);
+      if (g.title) box.append(el('div', 'gtitle', g.title));
+      const inner = el('div', 'gtiles');
+      inner.append(...g.tiles);
+      box.append(inner);
+      r.append(box);
+    }
+    body.append(r);
+  }
+  ov.append(head, body);
+
+  if (big) { // a full-screen stage, turned to face this player
+    const cell = el('div', 'cell fullcell');
+    const stage = el('div', 'stage' + (side ? ' side' : ''));
+    stage.style.setProperty('--rot', rot + 'deg');
+    stage.append(ov); cell.append(stage);
+    $('#game').append(cell);
+  } else panel.append(ov);
   refresh();
 }
-function closeOverlay(panel) { const o = $('.overlay', panel); if (o) o.remove(); }
+function closeOverlays(pid) {
+  for (const o of $$('.overlay')) {
+    if (pid != null && +o.dataset.pid !== pid) continue;
+    (o.closest('.fullcell') || o).remove();
+  }
+}
 
+// The chips down a panel's left edge: commander damage, any counter that is above zero, and "more".
+function chipList(p) {
+  const list = [];
+  if (state.settings.commander && state.players.length > 1) {
+    const m = maxCmd(p);
+    list.push({ id: 'cmd', open: 'cmd', sym: 'CMD', val: m, warn: m >= 21 });
+  }
+  for (const c of COUNTERS) {
+    const v = p.c[c.k] || 0;
+    if (v) list.push({ id: c.k, open: 'counters', sym: c.sym, val: v, warn: c.k === 'poison' && v >= poisonLimit() });
+  }
+  const taxes = commanders(p).map(c => p.c['tax' + c.key] || 0);
+  if (taxes.some(Boolean)) list.push({ id: 'tax', open: 'counters', sym: 'TAX', val: taxes.join('/') });
+  list.push({ id: 'more', open: 'counters', sym: '', val: '•••' });
+  return list;
+}
+let lastShape = '';
 function refresh() {
   for (const panel of $$('.panel')) {
     const p = state.players[+panel.dataset.pid];
@@ -332,36 +491,41 @@ function refresh() {
     if (state.monarch === p.id) badges.append(el('span', 'badge', '♛ MONARCH'));
     if (state.initiative === p.id) badges.append(el('span', 'badge', 'INITIATIVE'));
 
-    for (const chip of $$('.chip', panel)) {
-      chip.textContent = '';
-      if (chip.dataset.chip === 'cmd') {
-        const m = maxCmd(p);
-        chip.append(el('small', '', 'CMD'), document.createTextNode(m));
-        chip.classList.toggle('warn', m >= 21);
-      } else if (chip.dataset.chip === 'poison') {
-        const v = p.c.poison || 0;
-        chip.append(el('small', '', 'Φ'), document.createTextNode(v));
-        chip.classList.toggle('warn', v >= 10);
-      } else {
-        const parts = COUNTERS.filter(c => c.k !== 'poison' && p.c[c.k]).map(c => [c.sym, p.c[c.k]]);
-        const tax = (p.c.tax0 || 0) + (p.c.tax1 || 0);
-        if (tax) parts.push(['TAX', p.partner ? `${p.c.tax0 || 0}/${p.c.tax1 || 0}` : tax]);
-        if (!parts.length) chip.append(document.createTextNode('•••'));
-        for (const [s, v] of parts) chip.append(el('small', '', s), document.createTextNode(v));
+    // only rebuild the chip buttons when the set changes, so a tap in progress is never lost
+    const chips = $('.chips', panel), list = chipList(p), sig = list.map(c => c.id).join(',');
+    if (chips.dataset.sig !== sig) {
+      chips.dataset.sig = sig;
+      chips.textContent = '';
+      for (const c of list) {
+        const b = el('button', 'chip'); b.dataset.open = c.open;
+        b.append(el('small', '', c.sym), el('span'));
+        chips.append(b);
       }
     }
-    for (const v of $$('[data-val]', panel)) {
+    list.forEach((c, i) => {
+      const b = chips.children[i];
+      b.lastChild.textContent = c.val;
+      b.classList.toggle('warn', !!c.warn);
+    });
+
+  }
+  for (const ov of $$('.overlay')) {
+    const p = state.players[+ov.dataset.pid];
+    if (!p) continue;
+    for (const v of $$('[data-val]', ov)) {
       const val = getVal(p, v.dataset.val, v.dataset.key);
       v.textContent = val;
-      const lethal = (v.dataset.val === 'cmd' && val >= 21) || (v.dataset.key === 'poison' && val >= 10);
+      const lethal = (v.dataset.val === 'cmd' && val >= 21) || (v.dataset.key === 'poison' && val >= poisonLimit());
       v.closest('.tile').classList.toggle('lethal', lethal);
     }
-    for (const t of $$('[data-flag-tile]', panel)) {
+    for (const t of $$('[data-flag-tile]', ov)) {
       const flag = t.dataset.flagTile, holder = state[flag];
       t.classList.toggle('on', holder === p.id);
-      $('small', t).textContent = holder === p.id ? 'you — tap to drop' : holder != null && state.players[holder] ? `held by ${state.players[holder].name}` : 'tap to take';
+      $('small', t).textContent = holder === p.id ? 'you — tap to drop' : holder != null && state.players[holder] ? `held by ${pname(state.players[holder])}` : 'tap to take';
     }
   }
+  const shape = $$('#board .chips').map(c => c.dataset.sig).join('|') + `|${state.monarch}|${state.initiative}`;
+  if (shape !== lastShape) { lastShape = shape; placeMenuButton(); }
   const mb = $('#menuBtn');
   mb.classList.toggle('day', state.day === 'day');
   mb.classList.toggle('night', state.day === 'night');
@@ -377,16 +541,11 @@ function flash(pid, big, small, win, ms = 4000) {
   setTimeout(() => f.remove(), ms);
 }
 
-/* ---------- Press handling (tap = 1, hold = repeat) ---------- */
-const presses = new Map(); // pointerId -> { btn, timer, held }
-function stepFor(btn, held) {
-  const d = +btn.dataset.d, act = btn.dataset.act, key = btn.dataset.key;
-  if (act === 'life') return d * (held ? 10 : 1);
-  if (key.startsWith('tax')) return d * 2;
-  return d;
-}
-function fire(btn, held) {
-  apply(+btn.dataset.pid, btn.dataset.act, btn.dataset.key, stepFor(btn, held));
+/* ---------- Press handling: tap = 1, hold = keep counting by 1 ---------- */
+const presses = new Map(); // pointerId -> { btn, timer, held, n }
+function fire(btn) {
+  const d = +btn.dataset.d, key = btn.dataset.key;
+  apply(+btn.dataset.pid, btn.dataset.act, key, key.startsWith('tax') ? d * 2 : d);
 }
 function endPress(e, commit) {
   const pr = presses.get(e.pointerId);
@@ -394,41 +553,51 @@ function endPress(e, commit) {
   presses.delete(e.pointerId);
   clearTimeout(pr.timer);
   pr.btn.classList.remove('pressed');
-  if (commit && !pr.held) fire(pr.btn, false);
+  if (commit && !pr.held) fire(pr.btn);
 }
 function onBoardDown(e) {
   const btn = e.target.closest('.half');
   if (!btn) return;
   e.preventDefault();
-  const pr = { btn, timer: 0, held: false };
+  const pr = { btn, timer: 0, held: false, n: 0 };
   btn.classList.add('pressed');
+  const life = btn.dataset.act === 'life';
   const repeat = () => {
     pr.held = true;
-    fire(btn, true);
-    pr.timer = setTimeout(repeat, btn.dataset.act === 'life' ? 450 : 160);
+    pr.n++;
+    fire(btn);
+    // life starts at a readable pace and speeds up once the hold is clearly deliberate
+    pr.timer = setTimeout(repeat, life ? (pr.n < 8 ? 150 : 85) : 200);
   };
   pr.timer = setTimeout(repeat, HOLD_MS);
   presses.set(e.pointerId, pr);
 }
 function onBoardClick(e) {
   const t = e.target;
-  const panel = t.closest('.panel');
-  if (!panel) return;
+  const host = t.closest('.overlay') || t.closest('.panel');
+  if (!host) return;
   const open = t.closest('[data-open]');
-  if (open) return openOverlay(panel, open.dataset.open);
-  if (t.closest('[data-close-overlay]')) return closeOverlay(panel);
+  if (open) return openOverlay(host, open.dataset.open);
+  if (t.closest('[data-close-overlay]')) return closeOverlays(+host.dataset.pid);
   const flag = t.closest('[data-flag]');
-  if (flag) return void toggleFlag(+panel.dataset.pid, flag.dataset.flag);
+  if (flag) return toggleFlag(+host.dataset.pid, flag.dataset.flag);
   const edit = t.closest('[data-edit]');
   if (edit) return openEdit(+edit.dataset.edit);
 }
 
 /* ---------- Setup screen ---------- */
+function modeDefaults() { // starting life and commander tracking that suit the chosen format
+  const s = state.settings;
+  if (!s.cmdTouched && !s.thg) s.commander = s.count >= 3;
+  if (!s.lifeTouched) s.life = s.thg ? (s.commander ? 60 : 30) : (s.commander ? 40 : 20);
+}
 function renderSetup() {
   const s = state.settings;
+  $('#countLabel').textContent = s.thg ? 'Teams' : 'Players';
+  $('#thgToggle').checked = s.thg;
   const countSeg = $('#countSeg'); countSeg.textContent = '';
-  for (let n = 1; n <= 8; n++) {
-    const b = el('button', n === s.count ? 'on' : '', n); b.dataset.count = n; countSeg.append(b);
+  for (let n = s.thg ? 2 : 1; n <= (s.thg ? 4 : 8); n++) {
+    const b = el('button', n === seatCount() ? 'on' : '', n); b.dataset.count = n; countSeg.append(b);
   }
   const lifeSeg = $('#lifeSeg'); lifeSeg.textContent = '';
   for (const n of LIFE_PRESETS) {
@@ -437,6 +606,7 @@ function renderSetup() {
   const custom = $('#lifeCustom');
   if (document.activeElement !== custom) custom.value = LIFE_PRESETS.includes(s.life) ? '' : s.life;
   $('#cmdToggle').checked = s.commander;
+  layoutButtons($('#layoutSeg'), seatCount(), renderSetup);
   $('#resumeBtn').hidden = !state.players.length;
 }
 function show(screen) {
@@ -452,6 +622,7 @@ function openMenu() {
   $('#undoBtn').disabled = !state.undo.length;
   $('#cmdLifeToggle').checked = state.settings.cmdLife;
   $$('#daySeg button').forEach(b => b.classList.toggle('on', b.dataset.day === state.day));
+  layoutButtons($('#menuLayoutSeg'), state.players.length, () => { applyLayout(); openMenu(); });
   const log = $('#log'); log.textContent = '';
   const entries = state.log.slice(-60).reverse();
   if (!entries.length) log.append(el('li', 'empty', 'Nothing yet.'));
@@ -460,7 +631,7 @@ function openMenu() {
     const p = state.players[en.pid];
     const tm = new Date(en.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     li.append(el('time', '', tm));
-    let text = `${p ? p.name : '?'} — ${en.what}`;
+    let text = `${p ? pname(p) : '?'} — ${en.what}`;
     if (en.from != null) {
       const diff = en.to - en.from;
       text += ` ${en.from} → ${en.to} (${diff > 0 ? '+' : '−'}${Math.abs(diff)})`;
@@ -474,7 +645,7 @@ function closeSheets() { $('#menu').hidden = true; $('#edit').hidden = true; }
 
 let rollTimer = 0;
 function showRoll(result, label) {
-  const main = $('.roll-main'), sub = $('.roll-sub');
+  const main = $('.roll-main'), sub = $('#rollOut .roll-sub');
   clearInterval(rollTimer);
   let ticks = 0;
   main.classList.add('rolling');
@@ -523,40 +694,111 @@ let editing = null;
 function openEdit(pid) {
   editing = pid;
   const p = state.players[pid];
-  $('#editName').value = p.name;
-  $('#editPartner').checked = p.partner;
-  $('#editPartnerRow').hidden = !state.settings.commander;
+  const heads = $('#editHeads'); heads.textContent = '';
+  p.heads.forEach((h, i) => {
+    const name = el('input'); name.type = 'text'; name.maxLength = 16; name.value = h.name;
+    name.autocomplete = 'off'; name.placeholder = p.heads.length > 1 ? `Teammate ${i + 1}` : 'Name'; name.dataset.head = i;
+    heads.append(name);
+    if (state.settings.commander) {
+      const row = el('label', 'switch small'); row.style.marginTop = '0';
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = h.partner; cb.dataset.partner = i;
+      row.append(cb, el('span', '', 'Two commanders (partner / background)'));
+      const names = el('div', 'cmdnames'); names.hidden = !h.partner;
+      ['A', 'B'].forEach((tag, j) => {
+        const inp = el('input'); inp.type = 'text'; inp.maxLength = 14; inp.autocomplete = 'off';
+        inp.placeholder = `Commander ${tag} (optional)`; inp.value = (h.cmdNames || [])[j] || '';
+        inp.dataset.cmdName = `${i}:${j}`;
+        names.append(inp);
+      });
+      cb.addEventListener('change', () => { names.hidden = !cb.checked; });
+      heads.append(row, names);
+    }
+  });
   const sw = $('#editColors'); sw.textContent = '';
   for (const c of COLORS) {
-    const b = el('button', c === p.color ? 'on' : ''); b.style.setProperty('--c', c); b.dataset.color = c; sw.append(b);
+    const b = el('button', c === p.color && !p.bg ? 'on' : ''); b.style.setProperty('--c', c); b.dataset.color = c; sw.append(b);
   }
+  $('#artResults').textContent = ''; $('#artQuery').value = '';
+  artMsg(p.bg ? 'Using an image. Pick a colour or "Remove image" to go back.' : '');
   // turn the sheet to face the player whose seat it belongs to
-  const rot = seatRotation(pid), card = $('#editCard');
-  card.style.transform = rot ? `rotate(${rot}deg)` : '';
-  card.style.width = Math.abs(rot) === 90 ? 'min(380px, calc(100vh - 24px))' : '';
-  card.style.maxHeight = Math.abs(rot) === 90 ? 'calc(100vw - 24px)' : '';
-  card.style.flex = Math.abs(rot) === 90 ? 'none' : '';
+  const rot = seatRotation(pid), stage = $('#editStage');
+  stage.style.setProperty('--rot', rot + 'deg');
+  stage.classList.toggle('side', Math.abs(rot) === 90);
   $('#edit').hidden = false;
 }
 function commitEdit() {
   if (editing == null) return;
   const p = state.players[editing];
-  p.name = $('#editName').value.trim() || `Player ${editing + 1}`;
-  p.partner = $('#editPartner').checked;
+  $$('#editHeads [data-head]').forEach(inp => {
+    const i = +inp.dataset.head;
+    p.heads[i].name = inp.value.trim() || (state.settings.thg ? `P${editing * 2 + i + 1}` : `Player ${editing + 1}`);
+  });
+  $$('#editHeads [data-partner]').forEach(cb => { p.heads[+cb.dataset.partner].partner = cb.checked; });
+  $$('#editHeads [data-cmd-name]').forEach(inp => {
+    const [i, j] = inp.dataset.cmdName.split(':').map(Number);
+    (p.heads[i].cmdNames || (p.heads[i].cmdNames = ['', '']))[j] = inp.value.trim();
+  });
   editing = null;
   save(); renderBoard();
 }
+const artMsg = text => { $('#artMsg').textContent = text; };
+function setBackground(bg) {
+  if (editing == null) return;
+  const p = state.players[editing], old = p.bg;
+  p.bg = bg;
+  if (!save()) { p.bg = old; save(); artMsg('That image is too large to store. Try a smaller one.'); return; }
+  $$('#editColors button').forEach(b => b.classList.toggle('on', !bg && b.dataset.color === p.color));
+  artMsg(bg ? 'Background set.' : '');
+}
+function uploadBackground(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => { // shrink before storing so several players' images fit in browser storage
+    const scale = Math.min(1, 900 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    setBackground({ src: cv.toDataURL('image/jpeg', 0.8), credit: '' });
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); artMsg('Could not read that image.'); };
+  img.src = url;
+}
+async function searchArt(query) {
+  const out = $('#artResults'); out.textContent = '';
+  if (!query) return;
+  artMsg('Searching…');
+  try {
+    const res = await fetch('https://api.scryfall.com/cards/search?unique=art&q=' + encodeURIComponent(query), { headers: { Accept: 'application/json' } });
+    if (res.status === 404) return artMsg('No cards found.');
+    if (!res.ok) throw new Error(res.status);
+    const cards = (await res.json()).data || [];
+    let shown = 0;
+    for (const card of cards) {
+      const face = card.image_uris ? card : (card.card_faces || []).find(f => f.image_uris);
+      if (!face) continue;
+      const b = el('button');
+      b.style.backgroundImage = `url("${face.image_uris.art_crop}")`;
+      b.title = `${card.name} — ${face.artist || card.artist || ''}`;
+      b.addEventListener('click', () => setBackground({ src: face.image_uris.art_crop, credit: `Art: ${face.artist || card.artist || 'unknown'}` }));
+      out.append(b);
+      if (++shown >= 12) break;
+    }
+    artMsg(shown ? 'Tap an image to use it. Art via Scryfall.' : 'No art found.');
+  } catch (e) {
+    artMsg('Search failed. Check your connection and try again.');
+  }
+}
 
 /* ---------- Keep the screen on ---------- */
-let wakeLock = null;
 async function keepAwake() {
   if (!('wakeLock' in navigator) || state.screen !== 'game' || document.visibilityState !== 'visible') return;
-  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { /* denied or unsupported */ }
+  try { await navigator.wakeLock.request('screen'); } catch (e) { /* denied or unsupported */ }
 }
 
 /* ---------- Wiring ---------- */
 function init() {
-  const board = $('#board');
+  const board = $('#game');
   board.addEventListener('pointerdown', onBoardDown);
   board.addEventListener('pointerup', e => endPress(e, true));
   board.addEventListener('pointercancel', e => endPress(e, false));
@@ -568,27 +810,31 @@ function init() {
   document.addEventListener('visibilitychange', keepAwake);
 
   // setup
+  const s = state.settings;
   $('#countSeg').addEventListener('click', e => {
     const n = +(e.target.dataset.count || 0);
     if (!n) return;
-    const s = state.settings;
-    s.count = n;
-    if (!s.touched) { s.commander = n >= 3; s.life = n >= 3 ? 40 : 20; } // multiplayer defaults to Commander
-    renderSetup(); save();
+    if (s.thg) s.teams = n; else s.count = n;
+    modeDefaults(); renderSetup(); save();
+  });
+  $('#thgToggle').addEventListener('change', e => {
+    s.thg = e.target.checked; s.lifeTouched = false;
+    modeDefaults(); renderSetup(); save();
   });
   $('#lifeSeg').addEventListener('click', e => {
     const n = +(e.target.dataset.life || 0);
     if (!n) return;
-    state.settings.life = n; state.settings.touched = true;
+    s.life = n; s.lifeTouched = true;
     $('#lifeCustom').value = '';
     renderSetup(); save();
   });
   $('#lifeCustom').addEventListener('input', e => {
     const n = Math.floor(+e.target.value);
-    if (n >= 1 && n <= 999) { state.settings.life = n; state.settings.touched = true; renderSetup(); save(); }
+    if (n >= 1 && n <= 999) { s.life = n; s.lifeTouched = true; renderSetup(); save(); }
   });
   $('#cmdToggle').addEventListener('change', e => {
-    state.settings.commander = e.target.checked; state.settings.touched = true; save();
+    s.commander = e.target.checked; s.cmdTouched = true; s.lifeTouched = false;
+    modeDefaults(); renderSetup(); save();
   });
   $('#startBtn').addEventListener('click', () => { newGame(); show('game'); });
   $('#resumeBtn').addEventListener('click', () => show('game'));
@@ -613,12 +859,12 @@ function init() {
   $('#undoBtn').addEventListener('click', () => { undo(); openMenu(); });
   $('#resetBtn').addEventListener('click', e => confirmTap(e.currentTarget, () => { resetGame(); save(); closeSheets(); renderBoard(); }));
   $('#newBtn').addEventListener('click', () => { closeSheets(); show('setup'); });
-  $('#cmdLifeToggle').addEventListener('change', e => { state.settings.cmdLife = e.target.checked; save(); });
+  $('#cmdLifeToggle').addEventListener('change', e => { s.cmdLife = e.target.checked; save(); });
 
   // sheets: close via button or tapping the backdrop
   for (const scrim of $$('.scrim')) {
     scrim.addEventListener('click', e => {
-      if (e.target !== scrim && !e.target.closest('[data-close]')) return;
+      if (e.target !== scrim && e.target.id !== 'editStage' && !e.target.closest('[data-close]')) return;
       if (scrim.id === 'edit') commitEdit();
       closeSheets();
     });
@@ -627,9 +873,12 @@ function init() {
     const c = e.target.dataset.color;
     if (!c || editing == null) return;
     state.players[editing].color = c;
-    $$('#editColors button').forEach(b => b.classList.toggle('on', b.dataset.color === c));
+    setBackground(null);
   });
-  $('#editName').addEventListener('keydown', e => { if (e.key === 'Enter') { commitEdit(); closeSheets(); } });
+  $('#editHeads').addEventListener('keydown', e => { if (e.key === 'Enter') { commitEdit(); closeSheets(); } });
+  $('#bgFile').addEventListener('change', e => { uploadBackground(e.target.files[0]); e.target.value = ''; });
+  $('#bgClear').addEventListener('click', () => setBackground(null));
+  $('#artForm').addEventListener('submit', e => { e.preventDefault(); $('#artQuery').blur(); searchArt($('#artQuery').value.trim()); });
 
   show(state.screen === 'game' && state.players.length ? 'game' : 'setup');
 
