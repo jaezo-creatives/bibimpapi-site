@@ -304,10 +304,12 @@ function placeMenuButton() {
   const panels = $$('.panel', board);
   panels.forEach(pn => pn.classList.remove('shift', 'shiftr'));
   const avoid = $$('.chip', board).map(e => e.getBoundingClientRect()).filter(r => r.width && r.height);
-  const lines = [];
+  const lines = [], g = (parseFloat(getComputedStyle(board).rowGap) || 0) / 2;
   for (const cell of cells) {
     const r = cell.getBoundingClientRect();
-    lines.push([r.left, r.top, r.right, r.top], [r.left, r.bottom, r.right, r.bottom], [r.left, r.top, r.left, r.bottom], [r.right, r.top, r.right, r.bottom]);
+    // run along the middle of the gap between panels, so corners from neighbouring panels meet at one exact point
+    const l = r.left - g, t = r.top - g, rt = r.right + g, bt = r.bottom + g;
+    lines.push([l, t, rt, t], [l, bt, rt, bt], [l, t, l, bt], [rt, t, rt, bt]);
   }
   // the middle of the table itself (the panels), not of the screen: the insets differ top and bottom
   const rects = cells.map(c => c.getBoundingClientRect());
@@ -327,7 +329,7 @@ function placeMenuButton() {
       const x = x1 + (x2 - x1) * s / steps, y = y1 + (y2 - y1) * s / steps;
       if (x < B.left + edge || x > B.right - edge || y < B.top + edge || y > B.bottom - edge) continue;
       if (avoid.some(r => x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad)) continue;
-      let d = Math.hypot(x - cx, y - cy) - (x > cx || y > cy ? 0.5 : 0);
+      let d = Math.hypot(x - cx, y - cy);
       let extra = 0;
       for (const { r, cost } of names) if (x > r.left - 29 && x < r.right + 29 && y > r.top - 29 && y < r.bottom + 29) extra = Math.max(extra, cost);
       d += extra;
@@ -875,6 +877,7 @@ function init() {
   addEventListener('resize', fitScreen);
   addEventListener('orientationchange', () => setTimeout(fitScreen, 250));
   addEventListener('pageshow', fitScreen);
+  if ('ResizeObserver' in window) new ResizeObserver(() => applyLayout()).observe($('#board')); // catch late size changes
   fitScreen();
   document.addEventListener('visibilitychange', keepAwake);
 
