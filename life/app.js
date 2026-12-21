@@ -238,7 +238,23 @@ function buildLayout(n, kind, landscape, orient = 'auto') {
   if (orient !== 'auto') L.seats = L.seats.map(([r, c, rs, cs]) => [r, c, rs, cs, +orient]);
   return L;
 }
-const isLandscape = () => innerWidth > innerHeight;
+// The real size of the app's area. An iPhone home-screen app with a see-through status bar reports
+// a window height that is one status bar short, which leaves a dead band at the bottom, so there
+// the screen's own size is used instead.
+function appSize() {
+  let w = innerWidth, h = innerHeight;
+  if (navigator.standalone === true) {
+    const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height);
+    const portrait = matchMedia('(orientation: portrait)').matches;
+    w = Math.max(w, portrait ? short : long); h = Math.max(h, portrait ? long : short);
+  }
+  return { w, h };
+}
+function fitScreen() {
+  document.documentElement.style.setProperty('--app-h', appSize().h + 'px');
+  applyLayout();
+}
+const isLandscape = () => { const { w, h } = appSize(); return w > h; };
 function currentLayout() {
   const n = state.players.length;
   return buildLayout(n, layoutKind(n), isLandscape(), ORIENTS.includes(state.settings.orient) ? state.settings.orient : 'auto');
@@ -456,7 +472,7 @@ function openOverlay(panel, kind) {
   const rot = seatRotation(pid), side = Math.abs(rot) === 90;
   const fits = (w, h) => Math.max(1, Math.floor(w / 72)) * Math.max(1, Math.floor((h - 44) / 62));
   const big = (kind === 'cmd' && total > BIG_VIEW_TILES) || total > fits(panel.clientWidth, panel.clientHeight);
-  const width = big ? (side ? innerHeight : innerWidth) : panel.clientWidth;
+  const width = big ? (side ? appSize().h : appSize().w) : panel.clientWidth;
 
   // spread the groups over as many rows as the width needs, keeping each opponent's commanders together
   const rowCount = Math.ceil(total / Math.max(2, Math.floor(width / 72)));
@@ -845,7 +861,10 @@ function init() {
   board.addEventListener('click', onBoardClick);
   document.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('gesturestart', e => e.preventDefault());
-  addEventListener('resize', applyLayout);
+  addEventListener('resize', fitScreen);
+  addEventListener('orientationchange', () => setTimeout(fitScreen, 250));
+  addEventListener('pageshow', fitScreen);
+  fitScreen();
   document.addEventListener('visibilitychange', keepAwake);
 
   // setup

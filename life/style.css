@@ -9,14 +9,15 @@ html, body {
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; touch-action: manipulation; }
 [hidden] { display: none !important; }
-main { position: fixed; inset: 0; }
+/* --app-h is set from script: an installed iPhone app reports a viewport shorter than the screen */
+main { position: fixed; top: 0; left: 0; width: 100%; height: var(--app-h, 100%); }
 
 /* ---------- Setup ---------- */
 #setup {
-  display: flex; align-items: center; justify-content: center; overflow: auto;
+  display: flex; align-items: flex-start; justify-content: center; overflow: auto; /* the card's auto margin centres it but still lets a short screen scroll to the top */
   padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
 }
-.setup-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 22px; }
+.setup-card { margin: auto; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 22px; }
 .setup-card h1 { margin: 0; font-size: 30px; letter-spacing: -.5px; }
 h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: #9aa0ab; font-weight: 600; }
 h3 { margin: 20px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #9aa0ab; font-weight: 600; }
@@ -44,7 +45,10 @@ input:focus { border-color: #6b7280; }
 /* ---------- Board ---------- */
 #board {
   position: absolute; inset: 0; display: grid; gap: 4px;
-  padding: max(4px, env(safe-area-inset-top)) max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  /* the same inset on opposite edges, so the table and the menu button sit dead centre */
+  --pad-y: max(4px, env(safe-area-inset-top), env(safe-area-inset-bottom));
+  --pad-x: max(4px, env(safe-area-inset-left), env(safe-area-inset-right));
+  padding: var(--pad-y) var(--pad-x);
 }
 .cell { position: relative; container-type: size; min-width: 0; min-height: 0; }
 .panel {
@@ -163,7 +167,7 @@ input:focus { border-color: #6b7280; }
 #menuBtn.night #menuIcon { background: none; box-shadow: inset -6px -2px 0 1px #cfd8ff; }
 
 /* ---------- Sheets ---------- */
-.scrim { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; }
+.scrim { position: fixed; top: 0; left: 0; width: 100%; height: var(--app-h, 100%); z-index: 50; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; }
 .sheet {
   background: #15171c; border-radius: 18px; width: 100%; max-width: 440px; max-height: 100%; overflow: auto;
   padding: 16px; -webkit-overflow-scrolling: touch;
