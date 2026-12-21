@@ -238,12 +238,20 @@ function buildLayout(n, kind, landscape, orient = 'auto') {
   if (orient !== 'auto') L.seats = L.seats.map(([r, c, rs, cs]) => [r, c, rs, cs, +orient]);
   return L;
 }
-// The real size of the app's area. An iPhone home-screen app with a see-through status bar reports
-// a window height that is one status bar short, which leaves a dead band at the bottom, so there
-// the screen's own size is used instead.
+// The real size of the app's area. An iPhone home-screen app installed with a see-through status bar
+// (the page then runs underneath it, so the top safe-area inset is above zero) reports a window height
+// that is one status bar short, which leaves a dead band at the bottom; there the screen's own size is used.
+function safeTop() {
+  const probe = el('div');
+  probe.style.cssText = 'position:fixed;visibility:hidden;padding-top:var(--sat)';
+  document.body.append(probe);
+  const v = parseFloat(getComputedStyle(probe).paddingTop) || 0;
+  probe.remove();
+  return v;
+}
 function appSize() {
   let w = innerWidth, h = innerHeight;
-  if (navigator.standalone === true) {
+  if (navigator.standalone === true && safeTop() > 0) {
     const long = Math.max(screen.width, screen.height), short = Math.min(screen.width, screen.height);
     const portrait = matchMedia('(orientation: portrait)').matches;
     w = Math.max(w, portrait ? short : long); h = Math.max(h, portrait ? long : short);
@@ -301,9 +309,12 @@ function placeMenuButton() {
     const r = cell.getBoundingClientRect();
     lines.push([r.left, r.top, r.right, r.top], [r.left, r.bottom, r.right, r.bottom], [r.left, r.top, r.left, r.bottom], [r.right, r.top, r.right, r.bottom]);
   }
-  const cx = B.left + B.width / 2, cy = B.top + B.height / 2, edge = 34;
+  // the middle of the table itself (the panels), not of the screen: the insets differ top and bottom
+  const rects = cells.map(c => c.getBoundingClientRect());
+  const cx = (Math.min(...rects.map(r => r.left)) + Math.max(...rects.map(r => r.right))) / 2;
+  const cy = (Math.min(...rects.map(r => r.top)) + Math.max(...rects.map(r => r.bottom))) / 2, edge = 34;
   // Covering a name costs a little (it can step aside) unless its panel is too narrow to make room.
-  const names = panels.map(pn => ({ r: $('.namebtn', pn).getBoundingClientRect(), cost: pn.clientWidth < 260 ? 1e6 : 60 }));
+  const names = panels.map(pn => ({ r: $('.namebtn', pn).getBoundingClientRect(), cost: pn.clientWidth < 260 ? 1e6 : 40 }));
   let best = null, bestD = Infinity;
   const blank = $('.blank', board); // an empty corner is the natural home for the button
   if (blank) { const r = blank.getBoundingClientRect(); best = [r.left + r.width / 2, r.top + r.height / 2]; }

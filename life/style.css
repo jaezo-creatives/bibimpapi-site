@@ -1,3 +1,4 @@
+:root { --sat: env(safe-area-inset-top, 0px); }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
   margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none;
@@ -45,10 +46,8 @@ input:focus { border-color: #6b7280; }
 /* ---------- Board ---------- */
 #board {
   position: absolute; inset: 0; display: grid; gap: 4px;
-  /* the same inset on opposite edges, so the table and the menu button sit dead centre */
-  --pad-y: max(4px, env(safe-area-inset-top), env(safe-area-inset-bottom));
   --pad-x: max(4px, env(safe-area-inset-left), env(safe-area-inset-right));
-  padding: var(--pad-y) var(--pad-x);
+  padding: max(4px, var(--sat)) var(--pad-x) max(4px, env(safe-area-inset-bottom));
 }
 .cell { position: relative; container-type: size; min-width: 0; min-height: 0; }
 .panel {
