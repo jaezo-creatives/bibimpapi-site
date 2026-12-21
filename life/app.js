@@ -1,5 +1,6 @@
 'use strict';
 
+const VERSION = '2026.12.21-2'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -95,6 +96,7 @@ function resetGame() {
   clearGame();
 }
 function clearGame() {
+  for (const k of Object.keys(deltas)) { clearTimeout(deltas[k].timer); delete deltas[k]; }
   state.monarch = state.initiative = null;
   state.day = '';
   state.log = []; state.undo = [];
@@ -290,6 +292,7 @@ function applyLayout() {
     b.style.gridArea = `${L.blank[0] + 1} / ${L.blank[1] + 1}`;
     board.append(b);
   }
+  refresh(); // chip counts depend on the panel sizes just set
   placeMenuButton();
 }
 // Put the menu button on a line between panels, as near the middle as possible
@@ -316,7 +319,8 @@ function placeMenuButton() {
   const cx = (Math.min(...rects.map(r => r.left)) + Math.max(...rects.map(r => r.right))) / 2;
   const cy = (Math.min(...rects.map(r => r.top)) + Math.max(...rects.map(r => r.bottom))) / 2, edge = 34;
   // Covering a name costs a little (it can step aside) unless its panel is too narrow to make room.
-  const names = panels.map(pn => ({ r: $('.namebtn', pn).getBoundingClientRect(), cost: pn.clientWidth < 260 ? 1e6 : 40 }));
+  const names = panels.map(pn => ({ r: $('.namebar', pn).getBoundingClientRect(), cost: pn.clientWidth < 260 ? 1e6 : 40 }));
+  const rad = btn.offsetWidth / 2 + 6;
   let best = null, bestD = Infinity;
   const blank = $('.blank', board); // an empty corner is the natural home for the button
   if (blank) { const r = blank.getBoundingClientRect(); best = [r.left + r.width / 2, r.top + r.height / 2]; }
@@ -331,7 +335,7 @@ function placeMenuButton() {
       if (avoid.some(r => x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad)) continue;
       let d = Math.hypot(x - cx, y - cy);
       let extra = 0;
-      for (const { r, cost } of names) if (x > r.left - 29 && x < r.right + 29 && y > r.top - 29 && y < r.bottom + 29) extra = Math.max(extra, cost);
+      for (const { r, cost } of names) if (x > r.left - rad && x < r.right + rad && y > r.top - rad && y < r.bottom + rad) extra = Math.max(extra, cost);
       d += extra;
       if (d >= 1e6) continue;
       if (d < bestD) { bestD = d; best = [x, y]; }
@@ -339,12 +343,12 @@ function placeMenuButton() {
     }
   }
   if (best) {
-    const [x, y] = best, pad = 29;
+    const [x, y] = best, pad = rad;
     for (const pn of panels) {
-      const hit = () => $$('.namebtn, .badge', pn).some(e => {
-        const r = e.getBoundingClientRect();
+      const hit = () => {
+        const r = $('.namebar', pn).getBoundingClientRect();
         return x > r.left - pad && x < r.right + pad && y > r.top - pad && y < r.bottom + pad;
-      });
+      };
       // step aside to the player's left, or to their right if the button is on the left
       if (hit()) { pn.classList.add('shift'); if (hit()) pn.classList.replace('shift', 'shiftr'); }
     }
@@ -352,6 +356,23 @@ function placeMenuButton() {
   btn.classList.toggle('corner', !best);
   if (best) { btn.style.left = best[0] + 'px'; btn.style.top = best[1] + 'px'; btn.style.right = ''; }
   else { btn.style.left = ''; btn.style.right = 'max(10px, env(safe-area-inset-right))'; btn.style.top = 'max(10px, env(safe-area-inset-top))'; }
+  dodgeMenuButton();
+}
+// An overlay inside a panel has its title and Done button along the panel's top edge, which is where
+// the menu button sits for the panels around it. Make room at whichever end the button overlaps.
+function dodgeMenuButton() {
+  const m = $('#menuBtn').getBoundingClientRect();
+  for (const head of $$('#board .overlay > header')) {
+    head.classList.remove('dodge-l', 'dodge-r');
+    const h = head.getBoundingClientRect();
+    if (m.right < h.left || m.left > h.right || m.bottom < h.top || m.top > h.bottom) continue;
+    const d = head.lastElementChild.getBoundingClientRect();
+    const mc = [m.left + m.width / 2, m.top + m.height / 2], hc = [h.left + h.width / 2, h.top + h.height / 2];
+    const dc = [d.left + d.width / 2, d.top + d.height / 2], sc = [2 * hc[0] - dc[0], 2 * hc[1] - dc[1]]; // the end opposite Done
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (near(mc, hc) < Math.min(near(mc, dc), near(mc, sc))) continue; // button is over the empty middle
+    head.classList.add(near(mc, dc) < near(mc, sc) ? 'dodge-r' : 'dodge-l');
+  }
 }
 function layoutButtons(container, n, onPick) {
   container.textContent = '';
@@ -419,9 +440,11 @@ function renderBoard() {
     readout.append(el('div', 'life'), el('div', 'delta'));
     panel.append(readout);
 
+    const bar = el('div', 'namebar');
     const name = el('button', 'namebtn', pname(p));
     name.dataset.edit = p.id;
-    panel.append(name, el('div', 'badges'), el('div', 'chips'));
+    bar.append(name, el('span', 'badges'));
+    panel.append(bar, el('div', 'chips'));
     if (p.bg && p.bg.credit) panel.append(el('div', 'credit', p.bg.credit));
 
     cell.append(panel);
@@ -433,7 +456,6 @@ function renderBoard() {
 
 // Commander damage and counters open over the player's own panel. When there are too many
 // commanders to fit there comfortably (partners, Two-Headed Giant) the view takes the whole screen instead.
-const BIG_VIEW_TILES = 4;
 function openOverlay(panel, kind) {
   closeOverlays(+panel.dataset.pid);
   const pid = +panel.dataset.pid;
@@ -441,7 +463,8 @@ function openOverlay(panel, kind) {
   const ov = el('div', 'overlay');
   ov.dataset.pid = pid;
   const head = el('header');
-  head.append(el('span', '', kind === 'cmd' ? `Commander damage to ${pname(me)}` : 'Counters'));
+  const title = el('span', '', kind === 'cmd' ? 'Commander damage' : 'Counters');
+  head.append(title);
   const done = el('button', '', 'Done'); done.dataset.closeOverlay = '1';
   head.append(done);
 
@@ -481,18 +504,35 @@ function openOverlay(panel, kind) {
     for (const t of all) groups.push({ title: '', tiles: [t] });
   }
   const total = groups.reduce((n, g) => n + g.tiles.length, 0);
-  // Stay inside the panel only if every tile can be a comfortable tap target there.
+  // Pick the number of rows that gives the biggest tiles, and stay inside the panel only if
+  // those tiles are comfortable tap targets there; otherwise use the whole screen.
   const rot = seatRotation(pid), side = Math.abs(rot) === 90;
-  const fits = (w, h) => Math.max(1, Math.floor(w / 72)) * Math.max(1, Math.floor((h - 44) / 62));
-  const big = (kind === 'cmd' && total > BIG_VIEW_TILES) || total > fits(panel.clientWidth, panel.clientHeight);
-  const width = big ? (side ? appSize().h : appSize().w) : panel.clientWidth;
+  const paired = groups.some(g => g.tiles.length > 1);
+  const bestRows = (w, h) => {
+    let rows = 1, size = 0;
+    for (let r = 1; r <= 4; r++) {
+      // partner pairs stay together, so they are dealt out by opponent and look best in even rows
+      const cols = paired ? Math.ceil(groups.length / r) * 2 : Math.ceil(total / r);
+      const s = Math.min(w / cols, ((h - 44) / r) * 0.75) * (paired && groups.length % r ? 0.6 : 1);
+      if (s > size + 1) { size = s; rows = r; }
+    }
+    return { rows, size };
+  };
+  const inPanel = bestRows(panel.clientWidth, panel.clientHeight);
+  const partners = kind === 'cmd' && total > 4 && paired; // pairs need the room to stay side by side
+  const big = partners || inPanel.size < (kind === 'cmd' ? 80 : 64);
+  const scr = appSize();
+  const rowCount = big ? bestRows(side ? scr.h : scr.w, side ? scr.w : scr.h).rows : inPanel.rows;
+  if (big && kind === 'cmd') title.textContent = `Commander damage to ${pname(me)}`;
 
-  // spread the groups over as many rows as the width needs, keeping each opponent's commanders together
-  const rowCount = Math.ceil(total / Math.max(2, Math.floor(width / 72)));
+  // keep each opponent's commanders together
   const rows = [[]];
   let acc = 0;
+  const perRow = paired ? Math.ceil(groups.length / rowCount) : 0;
   for (const g of groups) {
-    if (rows.length < rowCount && acc > 0 && acc + g.tiles.length / 2 > total / rowCount) { rows.push([]); acc = 0; }
+    const row = rows[rows.length - 1];
+    const full = paired ? row.length >= perRow : acc > 0 && acc + g.tiles.length / 2 > total / rowCount;
+    if (rows.length < rowCount && full) { rows.push([]); acc = 0; }
     rows[rows.length - 1].push(g); acc += g.tiles.length;
   }
   const body = el('div', 'groups');
@@ -520,6 +560,7 @@ function openOverlay(panel, kind) {
     $('#game').append(cell);
   } else panel.append(ov);
   refresh();
+  dodgeMenuButton();
 }
 function closeOverlays(pid) {
   for (const o of $$('.overlay')) {
@@ -556,22 +597,46 @@ function refresh() {
 
     const badges = $('.badges', panel);
     badges.textContent = '';
-    if (state.monarch === p.id) badges.append(el('span', 'badge', '♛ MONARCH'));
-    if (state.initiative === p.id) badges.append(el('span', 'badge', 'INITIATIVE'));
+    if (state.monarch === p.id) badges.append(el('span', 'badge', '♛'));
+    if (state.initiative === p.id) badges.append(el('span', 'badge', 'INIT'));
 
     // only rebuild the chip buttons when the set changes, so a tap in progress is never lost
-    const chips = $('.chips', panel), list = chipList(p), sig = list.map(c => c.id).join(',');
+    const chips = $('.chips', panel), all = chipList(p);
+    const H = panel.clientHeight, chipH = Math.min(48, Math.max(24, Math.min(H * 0.13, panel.clientWidth * 0.22)));
+    // In a tall narrow panel the chips would sit on top of the centred life total, so there they
+    // go above and below it instead. Judged on a three-digit total so they never jump mid-game.
+    // Otherwise, if the total would still touch them, it is drawn a little smaller.
+    const W = panel.clientWidth, fullFont = Math.min(H * 0.4, W * 0.27);
+    const chipFont = Math.min(20, Math.max(11, Math.min(H * 0.07, W * 0.08)));
+    const fitFont = (W / 2 - Math.min(W * 0.03, 14) - chipFont * 4.2 - 6) / 0.9; // three digits are about 1.66em wide
+    const split = fitFont < fullFont * 0.62 && H > W * 1.2;
+    const lifeFont = split ? fullFont : Math.max(fullFont * 0.5, Math.min(fullFont, fitFont));
+    panel.style.setProperty('--life-size', lifeFont + 'px');
+    const step = chipH + 6, top0 = $('.namebar', panel).offsetHeight + 2;
+    const above = Math.max(0, Math.floor((H / 2 - lifeFont - top0 + 6) / step));
+    const room = Math.max(2, split ? above + Math.floor((H / 2 - lifeFont) / step) : Math.floor(H / step));
+    const list = all.length > room ? [...all.slice(0, room - 1), { ...all[all.length - 1], val: '••• +' + (all.length - room) }] : all;
+    const nTop = Math.min(above, list.length);
+    const sig = list.map(c => c.id).join(',') + (split ? `|${nTop}|${top0}|${Math.round(H)}` : '');
     if (chips.dataset.sig !== sig) {
       chips.dataset.sig = sig;
       chips.textContent = '';
-      for (const c of list) {
+      chips.classList.toggle('split', split);
+      chips.style.paddingTop = split ? top0 - 6 + 'px' : '';
+      list.forEach((c, i) => {
+        if (split && i === nTop) {
+          const gap = el('div', 'chipgap');
+          gap.style.height = Math.max(0, H / 2 + lifeFont - 6 - top0 - nTop * step) + 'px';
+          chips.append(gap);
+        }
         const b = el('button', 'chip'); b.dataset.open = c.open;
         b.append(el('small', '', c.sym), el('span'));
         chips.append(b);
-      }
+      });
     }
+    const btns = $$('.chip', chips);
     list.forEach((c, i) => {
-      const b = chips.children[i];
+      const b = btns[i];
       b.lastChild.textContent = c.val;
       b.classList.toggle('warn', !!c.warn);
     });
@@ -858,6 +923,33 @@ async function searchArt(query) {
   }
 }
 
+/* ---------- Updates ---------- */
+// Reload at most once per reason, so a bad deploy can never cause a reload loop. The game is saved, so nothing is lost.
+function reloadOnce(tag) {
+  try {
+    if (sessionStorage.getItem('reloaded') === tag) return false;
+    sessionStorage.setItem('reloaded', tag);
+  } catch (e) { return false; }
+  location.reload();
+  return true;
+}
+let lastCheck = 0;
+// Returns true if a newer version was found (and a reload started), false if up to date, null if it could not check.
+async function checkForUpdate(force) {
+  if (!location.protocol.startsWith('http')) return null;
+  if (!force && Date.now() - lastCheck < 60000) return false;
+  lastCheck = Date.now();
+  try {
+    const res = await fetch('app.js?check=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return null;
+    const m = (await res.text()).match(/const VERSION = '([^']+)'/);
+    if (!m) return null;
+    if (m[1] === VERSION) return false;
+    if ('serviceWorker' in navigator) { const reg = await navigator.serviceWorker.getRegistration(); if (reg) reg.update().catch(() => {}); }
+    return reloadOnce(m[1]);
+  } catch (e) { return null; }
+}
+
 /* ---------- Keep the screen on ---------- */
 async function keepAwake() {
   if (!('wakeLock' in navigator) || state.screen !== 'game' || document.visibilityState !== 'visible') return;
@@ -954,8 +1046,21 @@ function init() {
 
   show(state.screen === 'game' && state.players.length ? 'game' : 'setup');
 
+  $('#versionLabel').textContent = 'Version ' + VERSION;
+  $('#updateBtn').addEventListener('click', async e => {
+    const b = e.currentTarget;
+    b.textContent = 'Checking…';
+    const found = await checkForUpdate(true);
+    b.textContent = found === null ? 'Could not check (offline?)' : found ? 'Updating…' : 'Up to date';
+    setTimeout(() => { b.textContent = 'Check for updates'; }, 2500);
+  });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) reloadOnce('sw'); });
     navigator.serviceWorker.register('sw.js').catch(() => {});
+    // the app is checked on launch and again whenever it comes back to the foreground
+    setTimeout(checkForUpdate, 1500);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
   }
 }
 init();
