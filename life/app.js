@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.22-1'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.22-2'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -721,7 +721,7 @@ function onBoardClick(e) {
 /* ---------- Setup screen ---------- */
 function modeDefaults() { // starting life and commander tracking that suit the chosen format
   const s = state.settings;
-  if (!s.cmdTouched && !s.thg) s.commander = s.count >= 3;
+  if (!s.cmdTouched && !s.thg) s.commander = s.count >= 2;
   if (!s.lifeTouched) s.life = s.thg ? (s.commander ? 60 : 30) : (s.commander ? 40 : 20);
 }
 function renderSetup() {
