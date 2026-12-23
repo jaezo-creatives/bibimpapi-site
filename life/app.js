@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.23-2'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.23-3'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -793,27 +793,34 @@ function openMenu() {
 function closeSheets() { $('#menu').hidden = true; $('#edit').hidden = true; }
 
 let rollTimer = 0;
-function showRoll(result, label) {
+// The die or coin tumbles while its face keeps changing, then lands on the result.
+function showRoll(kind, result, label) {
   const main = $('.roll-main'), sub = $('#rollOut .roll-sub');
   clearInterval(rollTimer);
   let ticks = 0;
+  main.className = 'roll-main ' + kind;
+  void main.offsetWidth; // restart the tumble when rolling again straight away
   main.classList.add('rolling');
+  main.textContent = result.spin();
   sub.textContent = label;
   rollTimer = setInterval(() => {
-    if (++ticks >= 7) {
+    if (++ticks >= 11) {
       clearInterval(rollTimer);
       main.classList.remove('rolling');
+      main.classList.add('landed');
       main.textContent = result.final;
+      if (result.say) sub.textContent = result.say;
     } else main.textContent = result.spin();
-  }, 55);
+  }, 65);
 }
 function rollDie(sides) {
   const v = rand(sides) + 1;
-  showRoll({ final: v, spin: () => rand(sides) + 1 }, `d${sides}`);
+  showRoll('die d' + sides, { final: v, spin: () => rand(sides) + 1 }, `d${sides}`);
 }
 function flipCoin() {
-  const faces = ['Heads', 'Tails'];
-  showRoll({ final: faces[rand(2)], spin: () => faces[rand(2)] }, 'Coin flip');
+  const heads = rand(2) === 0;
+  let side = rand(2);
+  showRoll('coin', { final: heads ? 'H' : 'T', spin: () => (side ^= 1) ? 'H' : 'T', say: heads ? 'Heads' : 'Tails' }, 'Coin flip');
 }
 function pickPlayer() {
   closeSheets();
