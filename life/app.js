@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.23-1'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.23-2'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -874,6 +874,7 @@ function openEdit(pid) {
   stage.style.setProperty('--rot', rot + 'deg');
   stage.classList.toggle('side', Math.abs(rot) === 90);
   $('#edit').hidden = false;
+  markBackground();
 }
 function commitEdit() {
   if (editing == null) return;
@@ -896,8 +897,31 @@ function setBackground(bg) {
   const p = state.players[editing], old = p.bg;
   p.bg = bg;
   if (!save()) { p.bg = old; save(); artMsg('That image is too large to store. Try a smaller one.'); return; }
-  $$('#editColors button').forEach(b => b.classList.toggle('on', !bg && b.dataset.color === p.color));
+  markBackground();
   artMsg(bg ? 'Background set.' : '');
+}
+// Show which colour or image is in use, in the sheet and on the player's panel behind it.
+function markBackground() {
+  if (editing == null) return;
+  const p = state.players[editing], out = $('#artResults');
+  $$('#editColors button').forEach(b => b.classList.toggle('on', !p.bg && b.dataset.color === p.color));
+  let found = false;
+  for (const b of $$('button', out)) {
+    const on = !!p.bg && b.dataset.src === p.bg.src;
+    if (b.dataset.current && !on) out.removeChild(b); else b.classList.toggle('on', on);
+    found = found || on;
+  }
+  if (p.bg && !found) out.prepend(artTile(p.bg, 'Current image', true)); // an upload, or an image chosen earlier
+  const panel = $(`#board .panel[data-pid="${editing}"]`);
+  if (panel) paint(panel, p);
+}
+function artTile(bg, title, current) {
+  const b = el('button', current ? 'on' : '');
+  b.style.backgroundImage = `url("${bg.src.replace(/"/g, '%22')}")`;
+  b.title = title; b.dataset.src = bg.src;
+  if (current) b.dataset.current = '1';
+  b.addEventListener('click', () => setBackground(bg));
+  return b;
 }
 function uploadBackground(file) {
   if (!file) return;
@@ -926,13 +950,10 @@ async function searchArt(query) {
     for (const card of cards) {
       const face = card.image_uris ? card : (card.card_faces || []).find(f => f.image_uris);
       if (!face) continue;
-      const b = el('button');
-      b.style.backgroundImage = `url("${face.image_uris.art_crop}")`;
-      b.title = `${card.name} — ${face.artist || card.artist || ''}`;
-      b.addEventListener('click', () => setBackground({ src: face.image_uris.art_crop, credit: `Art: ${face.artist || card.artist || 'unknown'}` }));
-      out.append(b);
+      out.append(artTile({ src: face.image_uris.art_crop, credit: `Art: ${face.artist || card.artist || 'unknown'}` }, `${card.name} — ${face.artist || card.artist || ''}`));
       if (++shown >= 12) break;
     }
+    markBackground();
     artMsg(shown ? 'Tap an image to use it. Art via Scryfall.' : 'No art found.');
   } catch (e) {
     artMsg('Search failed. Check your connection and try again.');

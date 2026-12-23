@@ -220,9 +220,13 @@ button.confirming { background: #b3261e; }
 .sheet.narrow .inline { margin-top: 0; }
 .filebtn, #bgClear { background: #1d2026; border-radius: 12px; min-height: 44px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
 .art-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.art-grid button { aspect-ratio: 4 / 3; border-radius: 8px; background: #1d2026 center / cover; }
+.art-grid button { position: relative; aspect-ratio: 4 / 3; border-radius: 8px; background: #1d2026 center / cover; }
+.art-grid button.on { outline: 3px solid #fff; outline-offset: -3px; }
+.art-grid button.on::after { content: "✓"; position: absolute; right: 7px; top: 4px; font-weight: 800; font-size: 16px; color: #fff; text-shadow: 0 1px 3px #000; }
+.swatches button { position: relative; }
+.swatches button.on::after { content: "✓"; position: absolute; inset: 0; display: grid; place-items: center; font-weight: 800; font-size: 20px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 .swatches button.grad { background: var(--c); }
-#edit { display: block; padding: 0; container-type: size; }
+#edit { display: block; padding: 0; container-type: size; background: rgba(0,0,0,.4); /* lighter, so the panel behind shows the choice */ }
 #editStage { display: flex; align-items: center; justify-content: center; padding: 12px; }
 .sheet.narrow header { margin-bottom: -6px; }
 /* a name the menu button would cover moves to that player's left */
