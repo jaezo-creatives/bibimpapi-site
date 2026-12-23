@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.22-4'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.23-1'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -173,13 +173,21 @@ function apply(pid, act, key, d) {
   if (act !== 'life') next = Math.max(0, next);
   if (next === cur) return;
   const entry = openEntry(`${pid}|${act}|${key || ''}`, pid, describe(act, key), cur);
-  if (act === 'life') { p.life = next; bumpDelta(pid, next - cur); }
+  if (act === 'life') { p.life = next; bumpDelta(pid, next - cur); lifeFx(pid, next - cur); }
   else if (act === 'cmd') {
     p.cmd[key] = next;
-    if (state.settings.cmdLife) { p.life -= next - cur; bumpDelta(pid, cur - next); }
+    if (state.settings.cmdLife) { p.life -= next - cur; bumpDelta(pid, cur - next); lifeFx(pid, cur - next); }
   } else p.c[key] = next;
   entry.to = next;
   save(); refresh();
+}
+// A red flash when a player loses life, a glow on the number when they gain it.
+function lifeFx(pid, d) {
+  const panel = $(`#board .panel[data-pid="${pid}"]`);
+  if (!panel || !d) return;
+  panel.classList.remove('fx-hit', 'fx-heal');
+  void panel.offsetWidth; // restart the animation if one is already running
+  panel.classList.add(d < 0 ? 'fx-hit' : 'fx-heal');
 }
 function toggleFlag(pid, flag) {
   const had = state[flag] === pid;
@@ -602,17 +610,24 @@ function refresh() {
 
     // only rebuild the chip buttons when the set changes, so a tap in progress is never lost
     const chips = $('.chips', panel), all = chipList(p);
-    const H = panel.clientHeight, chipH = Math.min(48, Math.max(24, Math.min(H * 0.13, panel.clientWidth * 0.22)));
+    // Chips are as big as the panel allows (easy to hit on a tablet) and shrink only when there are many.
+    const H = panel.clientHeight, W = panel.clientWidth, GAP = 8;
+    const wideFont = Math.max(W * 0.06, Math.min(W * 0.08, 17)); // what the panel's width leaves room for beside the life total
+    const prefH = Math.min(64, Math.max(30, Math.min(H * 0.17, W * 0.24, Math.min(26, wideFont) * 2.4)));
+    const fontFor = h => Math.min(26, Math.max(12, Math.min(h * 0.5, wideFont)));
+    const packedH = Math.max(26, Math.min(prefH, (H - 12 - (all.length - 1) * GAP) / all.length));
     // In a tall narrow panel the chips would sit on top of the centred life total, so there they
     // go above and below it instead. Judged on a three-digit total so they never jump mid-game.
     // Otherwise, if the total would still touch them, it is drawn a little smaller.
-    const W = panel.clientWidth, fullFont = Math.min(H * 0.4, W * 0.27);
-    const chipFont = Math.min(20, Math.max(11, Math.min(H * 0.07, W * 0.08)));
-    const fitFont = (W / 2 - Math.min(W * 0.03, 14) - chipFont * 4.2 - 6) / 0.9; // three digits are about 1.66em wide
+    const fullFont = Math.min(H * 0.4, W * 0.27);
+    const fitFont = (W / 2 - Math.min(W * 0.03, 16) - fontFor(prefH) * 4.2 - 6) / 0.9; // three digits are about 1.66em wide
     const split = fitFont < fullFont * 0.62 && H > W * 1.2;
+    const chipH = split ? prefH : packedH, chipFont = fontFor(chipH);
     const lifeFont = split ? fullFont : Math.max(fullFont * 0.5, Math.min(fullFont, fitFont));
     panel.style.setProperty('--life-size', lifeFont + 'px');
-    const step = chipH + 6, top0 = $('.namebar', panel).offsetHeight + 2;
+    panel.style.setProperty('--chip-h', chipH + 'px');
+    panel.style.setProperty('--chip-f', chipFont + 'px');
+    const step = chipH + GAP, top0 = $('.namebar', panel).offsetHeight + 2;
     const above = Math.max(0, Math.floor((H / 2 - lifeFont - top0 + 6) / step));
     const room = Math.max(2, split ? above + Math.floor((H / 2 - lifeFont) / step) : Math.floor(H / step));
     const list = all.length > room ? [...all.slice(0, room - 1), { ...all[all.length - 1], val: '••• +' + (all.length - room) }] : all;

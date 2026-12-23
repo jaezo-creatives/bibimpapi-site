@@ -106,14 +106,14 @@ input:focus { border-color: #6b7280; }
 .namebtn + .badges:not(:empty) { margin-top: min(3cqh, 8px); }
 .badge { background: rgba(0,0,0,.4); border-radius: 6px; padding: .1em .45em; font-size: clamp(9px, 5.5cqh, 18px); font-weight: 700; letter-spacing: .5px; line-height: 1.4; }
 .chips {
-  position: absolute; left: min(3cqw, 14px); top: 6px; bottom: 6px; z-index: 2;
-  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 6px;
+  position: absolute; left: min(3cqw, 16px); top: 6px; bottom: 6px; z-index: 2;
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 8px;
   pointer-events: none;
 }
 .chip {
   pointer-events: auto; background: rgba(0,0,0,.32); border-radius: 999px;
-  white-space: nowrap; min-width: 4em; height: clamp(24px, min(13cqh, 22cqw), 48px); padding: 0 .8em; flex: none;
-  font-size: clamp(11px, min(7cqh, 8cqw), 20px); font-weight: 700; display: flex; align-items: center; gap: .35em; justify-content: center;
+  white-space: nowrap; min-width: 4em; height: var(--chip-h, 32px); padding: 0 .9em; flex: none;
+  font-size: var(--chip-f, 14px); font-weight: 700; display: flex; align-items: center; gap: .35em; justify-content: center;
   font-variant-numeric: tabular-nums;
 }
 .chip small { font-size: .78em; opacity: .75; font-weight: 700; letter-spacing: .5px; }
@@ -235,3 +235,22 @@ button.confirming { background: #b3261e; }
 .about button { background: #1d2026; color: #d5d8de; border-radius: 10px; padding: 0 14px; min-height: 38px; font-weight: 600; font-size: 14px; }
 .chips.split { justify-content: flex-start; }
 .chipgap { flex: none; }
+
+/* ---------- Life change feedback ---------- */
+.panel::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; border-radius: inherit; opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(255,60,50,.55) 0%, rgba(255,0,0,.9) 100%); box-shadow: inset 0 0 0 4px #fff; }
+.panel.fx-hit::before { animation: fx-hit .55s ease-out; }
+.panel.fx-hit .life { animation: fx-shake .32s ease-out; }
+.panel.fx-heal .life { animation: fx-glow .75s ease-out; }
+@keyframes fx-hit { from { opacity: 1; } to { opacity: 0; } }
+@keyframes fx-shake { 0% { transform: translateX(0) scale(1.08); } 20% { transform: translateX(-4%) scale(1.06); } 45% { transform: translateX(3.5%) scale(1.03); } 70% { transform: translateX(-2%); } 100% { transform: none; } }
+@keyframes fx-glow {
+  0% { transform: scale(1); text-shadow: 0 0 0 rgba(120,255,170,0); color: inherit; }
+  25% { transform: scale(1.14); text-shadow: 0 0 .12em #fff, 0 0 .45em #5dff9c, 0 0 .9em #2fe07a; color: #e9fff0; }
+  100% { transform: scale(1); text-shadow: 0 0 0 rgba(120,255,170,0); color: inherit; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel.fx-hit .life { animation: none; }
+  .panel.fx-heal .life { animation: fx-glow-still .75s ease-out; }
+}
+@keyframes fx-glow-still { 25% { text-shadow: 0 0 .12em #fff, 0 0 .45em #5dff9c, 0 0 .9em #2fe07a; } }
