@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.23-3'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.24-1'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -793,34 +793,44 @@ function openMenu() {
 function closeSheets() { $('#menu').hidden = true; $('#edit').hidden = true; }
 
 let rollTimer = 0;
-// The die or coin tumbles while its face keeps changing, then lands on the result.
-function showRoll(kind, result, label) {
-  const main = $('.roll-main'), sub = $('#rollOut .roll-sub');
-  clearInterval(rollTimer);
-  let ticks = 0;
-  main.className = 'roll-main ' + kind;
-  void main.offsetWidth; // restart the tumble when rolling again straight away
-  main.classList.add('rolling');
-  main.textContent = result.spin();
+// One smooth motion from throw to rest: the lift, the spin and the shadow are separate layers that
+// each run a single animation, so nothing snaps. The die's number changes ever more slowly as it
+// settles; the coin is a real two-sided disc, so it needs no swapping at all.
+function startRoll(kind, build, label) {
+  const stage = $('.roll-stage'), sub = $('#rollOut .roll-sub');
+  clearTimeout(rollTimer);
+  const main = el('div', 'roll-main ' + kind);
+  build(main);
+  stage.replaceChild(main, $('.roll-main', stage)); // a fresh element restarts every animation cleanly
+  stage.classList.remove('rolling');
+  void stage.offsetWidth;
+  stage.classList.add('rolling');
   sub.textContent = label;
-  rollTimer = setInterval(() => {
-    if (++ticks >= 11) {
-      clearInterval(rollTimer);
-      main.classList.remove('rolling');
-      main.classList.add('landed');
-      main.textContent = result.final;
-      if (result.say) sub.textContent = result.say;
-    } else main.textContent = result.spin();
-  }, 65);
+  return main;
 }
+const SPIN_STEPS = [45, 45, 50, 55, 65, 80, 100, 125, 155]; // ms between number changes, slowing down
 function rollDie(sides) {
   const v = rand(sides) + 1;
-  showRoll('die d' + sides, { final: v, spin: () => rand(sides) + 1 }, `d${sides}`);
+  let face;
+  const main = startRoll('die d' + sides, m => { face = el('span', 'face', rand(sides) + 1); m.append(face); }, `d${sides}`);
+  let i = 0;
+  const tick = () => {
+    if (i >= SPIN_STEPS.length) { face.textContent = v; main.dataset.result = v; return; }
+    let n; do { n = rand(sides) + 1; } while (sides > 1 && n === +face.textContent); // always a visible change
+    face.textContent = n;
+    rollTimer = setTimeout(tick, SPIN_STEPS[i++]);
+  };
+  tick();
 }
 function flipCoin() {
   const heads = rand(2) === 0;
-  let side = rand(2);
-  showRoll('coin', { final: heads ? 'H' : 'T', spin: () => (side ^= 1) ? 'H' : 'T', say: heads ? 'Heads' : 'Tails' }, 'Coin flip');
+  const main = startRoll('coin', m => {
+    const disc = el('div', 'disc');
+    disc.style.setProperty('--end', (heads ? 1800 : 1980) + 'deg'); // five turns, plus a half for tails
+    disc.append(el('span', 'side heads', 'H'), el('span', 'side tails', 'T'));
+    m.append(disc);
+  }, 'Coin flip');
+  rollTimer = setTimeout(() => { main.dataset.result = heads ? 'H' : 'T'; $('#rollOut .roll-sub').textContent = heads ? 'Heads' : 'Tails'; }, 900);
 }
 function pickPlayer() {
   closeSheets();
