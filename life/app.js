@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.29-1'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.29-2'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -843,7 +843,59 @@ function endPress(e, commit) {
   pr.btn.classList.remove('pressed');
   if (commit && !pr.held) fire(pr.btn);
 }
+/* ---------- Drag a player to another seat ----------
+   Hold a player's name and drag it onto another player to swap seats. "Rearrange seats" in the menu
+   makes the whole panel draggable until Done is tapped. */
+let arranging = false, drag = null, nameHold = 0, skipClick = false;
+function setArranging(on) {
+  arranging = on;
+  $('#game').classList.toggle('arranging', on);
+  $('#arrangeBar').hidden = !on;
+  if (on) closeOverlays();
+}
+const panelAt = (x, y) => document.elementsFromPoint(x, y).map(n => n.closest('#board .panel')).find(Boolean) || null;
+function startDrag(pid, e) {
+  const p = state.players[pid];
+  if (!p || drag) return;
+  closeOverlays();
+  const ghost = el('div', 'dragghost', pname(p));
+  paint(ghost, p);
+  ghost.style.setProperty('--rot', seatRotation(pid) + 'deg');
+  document.body.append(ghost);
+  drag = { pid, ghost, pointer: e.pointerId, over: null };
+  $(`#board .panel[data-pid="${pid}"]`).classList.add('lifted');
+  $('#game').classList.add('dragging');
+  moveDrag(e);
+}
+function moveDrag(e) {
+  if (!drag || e.pointerId !== drag.pointer) return;
+  drag.ghost.style.left = e.clientX + 'px'; drag.ghost.style.top = e.clientY + 'px';
+  const panel = panelAt(e.clientX, e.clientY), over = panel && +panel.dataset.pid !== drag.pid ? +panel.dataset.pid : null;
+  if (over === drag.over) return;
+  drag.over = over;
+  $$('#board .panel').forEach(pn => pn.classList.toggle('droptarget', over != null && +pn.dataset.pid === over));
+}
+function endDrag(e, commit) {
+  clearTimeout(nameHold);
+  if (!drag || (e && e.pointerId !== drag.pointer)) return;
+  const { pid, over, ghost } = drag;
+  drag = null;
+  document.body.removeChild(ghost);
+  $('#game').classList.remove('dragging');
+  $$('#board .panel').forEach(pn => pn.classList.remove('lifted', 'droptarget'));
+  skipClick = true; setTimeout(() => { skipClick = false; }, 350); // the lift of the finger is not a tap on the name
+  if (commit && over != null) swapSeats(pid, over);
+}
+
 function onBoardDown(e) {
+  const panel = e.target.closest('#board .panel');
+  if (arranging) { e.preventDefault(); if (panel) startDrag(+panel.dataset.pid, e); return; }
+  const nameBtn = e.target.closest('.namebtn');
+  if (nameBtn && state.players.length > 1) {
+    clearTimeout(nameHold);
+    nameHold = setTimeout(() => startDrag(+nameBtn.dataset.edit, e), 350);
+    return;
+  }
   const btn = e.target.closest('.half');
   if (!btn) return;
   e.preventDefault();
@@ -861,6 +913,7 @@ function onBoardDown(e) {
   presses.set(e.pointerId, pr);
 }
 function onBoardClick(e) {
+  if (arranging || skipClick) return;
   const t = e.target;
   const host = t.closest('.overlay') || t.closest('.panel');
   if (!host) return;
@@ -898,6 +951,7 @@ function renderSetup() {
   $('#resumeBtn').hidden = !state.players.length;
 }
 function show(screen) {
+  setArranging(false);
   state.screen = screen;
   $('#setup').hidden = screen !== 'setup';
   $('#game').hidden = screen !== 'game';
@@ -924,6 +978,7 @@ function openMenu() {
   const [least, most] = seatLimits(), n = state.players.length, who = state.settings.thg ? 'team' : 'player';
   $('#addBtn').textContent = `Add a ${who}`; $('#addBtn').disabled = n >= most;
   $('#removeToggle').textContent = `Remove a ${who}`; $('#removeToggle').disabled = n <= least;
+  $('#arrangeBtn').disabled = n < 2;
   const rl = $('#removeList'); rl.textContent = ''; rl.hidden = true;
   for (const p of state.players) {
     const b = playerButton(p);
@@ -1456,6 +1511,11 @@ function init() {
   $('#artForm').addEventListener('submit', e => { e.preventDefault(); $('#artQuery').blur(); searchArt($('#artQuery').value.trim()); });
 
   initKb();
+  document.addEventListener('pointermove', moveDrag);
+  document.addEventListener('pointerup', e => endDrag(e, true));
+  document.addEventListener('pointercancel', e => endDrag(e, false));
+  $('#arrangeBtn').addEventListener('click', () => { closeSheets(); setArranging(true); });
+  $('#arrangeDone').addEventListener('click', () => setArranging(false));
   $('#menuTabs').addEventListener('click', e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
   $('#addBtn').addEventListener('click', () => { addPlayer(); openMenu(); });
   $('#removeToggle').addEventListener('click', () => { const rl = $('#removeList'); rl.hidden = !rl.hidden; });

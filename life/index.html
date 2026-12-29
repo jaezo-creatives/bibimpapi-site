@@ -59,6 +59,7 @@
 <main id="game" hidden>
   <div id="board"></div>
   <button id="menuBtn" aria-label="Menu"><span id="menuIcon"></span></button>
+  <div id="arrangeBar" hidden><span>Drag players to swap seats</span><button class="close" id="arrangeDone">Done</button></div>
 </main>
 
 <!-- Menu sheet -->
@@ -98,7 +99,8 @@
         <button id="removeToggle">Remove a player</button>
       </div>
       <div id="removeList" class="plist" hidden></div>
-      <p class="hint">Everyone else keeps their seat, name, background and life. To swap two seats, tap a player's name on the table.</p>
+      <div class="grid2 one"><button id="arrangeBtn">Rearrange seats</button></div>
+      <p class="hint">Everyone else keeps their seat, name, background and life. You can also hold a player's name on the table and drag it onto another seat.</p>
       <h3>Layout</h3>
       <div id="menuLayoutSeg"></div>
     </div>
