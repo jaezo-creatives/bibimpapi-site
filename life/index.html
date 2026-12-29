@@ -65,50 +65,67 @@
 <div id="menu" class="scrim" hidden>
   <div class="sheet">
     <header>
-      <h2>Tools</h2>
+      <h2>Menu</h2>
       <button class="close" data-close>Done</button>
     </header>
 
-    <div id="rollOut" class="roll-out"><div class="roll-stage"><i class="roll-shadow"></i><div class="roll-main idle"><span class="face">–</span></div></div><span class="roll-sub">Roll a die or flip a coin</span></div>
-    <div class="grid4" id="diceRow"></div>
-
-    <h3>Table</h3>
-    <div class="grid2">
-      <button id="pickBtn">Random player</button>
-      <button id="rollOffBtn">Roll-off (d20 each)</button>
+    <div class="actions">
+      <button id="undoBtn"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3"/></svg><span>Undo</span><small>Last change</small></button>
+      <button id="resetBtn"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 3v5h-5"/></svg><span>Reset</span><small>Same players, life back to start</small></button>
+      <button id="newBtn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New game</span><small>Change players or starting life</small></button>
     </div>
 
-    <h3>Layout</h3>
-    <div id="menuLayoutSeg"></div>
-
-    <h3>Day / Night</h3>
-    <div class="seg" id="daySeg">
-      <button data-day="">Off</button>
-      <button data-day="day">Day</button>
-      <button data-day="night">Night</button>
+    <div class="tabs" id="menuTabs">
+      <button data-tab="dice">Dice</button>
+      <button data-tab="players">Players</button>
+      <button data-tab="options">Options</button>
+      <button data-tab="history">History</button>
     </div>
 
-    <h3>Game</h3>
-    <div class="grid3">
-      <button id="undoBtn">Undo</button>
-      <button id="resetBtn" data-confirm="Reset life?">Reset</button>
-      <button id="newBtn">New game</button>
+    <div class="pane" data-pane="dice">
+      <div id="rollOut" class="roll-out"><div class="roll-stage"><i class="roll-shadow"></i><div class="roll-main idle"><span class="face">–</span></div></div><span class="roll-sub">Roll a die or flip a coin</span></div>
+      <div class="grid4" id="diceRow"></div>
+      <h3>Who goes first</h3>
+      <div class="grid2">
+        <button id="pickBtn">Random player</button>
+        <button id="rollOffBtn">Roll-off (d20 each)</button>
+      </div>
     </div>
-    <label class="switch small">
-      <input id="cmdLifeToggle" type="checkbox">
-      <span>Commander damage also reduces life</span>
-    </label>
-    <label class="switch small">
-      <input id="awakeVideoToggle" type="checkbox">
-      <span>Video backup to keep the screen on (pauses music on this device)</span>
-    </label>
 
-    <h3>History</h3>
-    <ol id="log" class="log"></ol>
+    <div class="pane" data-pane="players" hidden>
+      <div class="grid2">
+        <button id="addBtn">Add a player</button>
+        <button id="removeToggle">Remove a player</button>
+      </div>
+      <div id="removeList" class="plist" hidden></div>
+      <p class="hint">Everyone else keeps their seat, name, background and life. To swap two seats, tap a player's name on the table.</p>
+      <h3>Layout</h3>
+      <div id="menuLayoutSeg"></div>
+    </div>
 
-    <div class="about">
-      <span><span id="versionLabel"></span><br><span id="awakeLabel"></span></span>
-      <button id="updateBtn">Check for updates</button>
+    <div class="pane" data-pane="options" hidden>
+      <h3>Day / Night</h3>
+      <div class="seg" id="daySeg">
+        <button data-day="">Off</button>
+        <button data-day="day">Day</button>
+        <button data-day="night">Night</button>
+      </div>
+      <label class="switch small">
+        <input id="cmdLifeToggle" type="checkbox">
+        <span>Commander damage also reduces life</span>
+      </label>
+      <label class="switch small">
+        <input id="awakeVideoToggle" type="checkbox">
+        <span>Video backup to keep the screen on (pauses music on this device)</span>
+      </label>
+      <div class="about">
+        <span><span id="versionLabel"></span><br><span id="awakeLabel"></span></span>
+        <button id="updateBtn">Check for updates</button>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="history" hidden>
+      <ol id="log" class="log"></ol>
     </div>
   </div>
 </div>
@@ -122,6 +139,13 @@
       <button class="close" data-close>Done</button>
     </header>
     <div id="editHeads"></div>
+    <h3>Profiles</h3>
+    <div id="profiles" class="profiles"></div>
+    <div class="grid2">
+      <button id="profSave">Save as profile</button>
+      <button id="profEdit">Delete a profile</button>
+    </div>
+    <div id="profMsg" class="roll-sub"></div>
     <h3>Colour</h3>
     <div id="editColors" class="swatches"></div>
     <h3>Background image</h3>
@@ -130,12 +154,18 @@
       <button id="bgClear">Remove image</button>
     </div>
     <form id="artForm" class="inline">
-      <input id="artQuery" type="text" autocomplete="off" autocapitalize="off" placeholder="Search card art, e.g. Atraxa">
+      <input id="artQuery" type="text" inputmode="none" autocomplete="off" autocapitalize="off" placeholder="Search card art, e.g. Atraxa">
       <button class="close" type="submit">Search</button>
     </form>
     <div id="artMsg" class="roll-sub"></div>
     <div id="artResults" class="art-grid"></div>
+    <div id="seatBox">
+      <h3>Swap seats with</h3>
+      <div id="swapRow" class="plist"></div>
+      <button id="removeBtn" class="danger">Remove from game</button>
+    </div>
   </div>
+  <div id="kb" class="kb" hidden></div>
   </div>
 </div>
 

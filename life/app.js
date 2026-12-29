@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.25-2'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.29-1'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -58,6 +58,15 @@ function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; } catch (e) { return false; }
 }
 
+/* ---------- Profiles: a saved name with its colour or background ---------- */
+const PROFILE_KEY = 'lifetracker.profiles';
+let profiles = (() => {
+  try { const a = JSON.parse(localStorage.getItem(PROFILE_KEY)); return Array.isArray(a) ? a.filter(x => x && x.name) : []; } catch (e) { return []; }
+})();
+function saveProfiles() {
+  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles)); return true; } catch (e) { return false; }
+}
+
 const seatCount = () => (state.settings.thg ? state.settings.teams : state.settings.count);
 const poisonLimit = () => (state.settings.thg ? 15 : 10);
 const pname = p => p.heads.map(h => h.name).join(' & ');
@@ -75,20 +84,146 @@ function commanders(p) {
   return out;
 }
 
+// A name and a colour nobody at the table is using yet.
+function spareName(used) {
+  const pre = state.settings.thg ? 'P' : 'Player ';
+  for (let k = 1; ; k++) if (!used.has(pre + k)) { used.add(pre + k); return pre + k; }
+}
+function spareColor(used, i) {
+  const c = COLORS.find(c => !used.has(c)) || COLORS[i % COLORS.length];
+  used.add(c);
+  return c;
+}
+function freshPlayer(i, names, colors) {
+  const heads = state.settings.thg ? 2 : 1;
+  return {
+    id: i, heads: Array.from({ length: heads }, () => ({ name: spareName(names), partner: false })),
+    color: spareColor(colors, i), bg: null, life: state.settings.life, cmd: {}, c: {},
+  };
+}
+
+/* ---------- Seats ----------
+   Players are stored in seat order, and each layout numbers its seats differently, so a change in the
+   number of players or in the layout would move people round the table. Instead everyone is matched to
+   the new seat nearest to where they already sit, and only a new player takes whatever seat is left. */
+function seatCentres(n, kind) {
+  const L = buildLayout(n, kind, isLandscape(), 'auto'), { w, h } = appSize();
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const mid = (a, i, span) => (sum(a.slice(0, i)) + sum(a.slice(i, i + span)) / 2) / sum(a);
+  return L.seats.map(([r, c, rs, cs, rot]) => [mid(L.cols, c, cs) * w, mid(L.rows, r, rs) * h, rot]);
+}
+const tableKind = n => (layoutOptions(n).includes(state.kind) ? state.kind : layoutKind(n)); // the layout the players are sitting in now
+// plan[newSeat] = the old seat whose player sits there, or null for a new player
+function seatPlan(oldN, oldKind, n, kind, keep) {
+  const from = seatCentres(oldN, oldKind), to = seatCentres(n, kind);
+  const used = Array(n).fill(false), pick = [];
+  let best = [], bestCost = Infinity;
+  (function go(i, cost) {
+    if (cost >= bestCost) return;
+    if (i === keep.length) { bestCost = cost; best = pick.slice(); return; }
+    const [x, y, rot] = from[keep[i]];
+    const turned = (Math.max(innerWidth, innerHeight) * 0.4) ** 2; // a seat facing another edge of the table is a poor match
+    for (let seat = 0; seat < n; seat++) {
+      if (used[seat]) continue;
+      used[seat] = true; pick[i] = seat;
+      go(i + 1, cost + (x - to[seat][0]) ** 2 + (y - to[seat][1]) ** 2 + (rot === to[seat][2] ? 0 : turned));
+      used[seat] = false;
+    }
+  })(0, 0);
+  const plan = Array(n).fill(null);
+  keep.forEach((old, i) => { plan[best[i]] = old; });
+  plan.cost = bestCost;
+  return plan;
+}
+// The layout for n seats that moves the people staying the least; the current choice wins a tie.
+function bestKind(n, drop) {
+  const old = state.players.length, keep = keepers(n, drop), now = layoutKind(n);
+  if (!old) return now;
+  let best = now, bestCost = seatPlan(old, tableKind(old), n, now, keep).cost;
+  for (const kind of layoutOptions(n)) {
+    const cost = seatPlan(old, tableKind(old), n, kind, keep).cost;
+    if (cost < bestCost - 1) { best = kind; bestCost = cost; }
+  }
+  return best;
+}
+// Who stays when there are fewer seats: seats nobody has set up go first, then the last ones.
+function keepers(n, drop) {
+  const ids = state.players.map((_, i) => i).filter(i => i !== drop);
+  const untouched = p => !p.bg && p.heads.every(h => /^(Player |P)\d+$/.test(h.name));
+  while (ids.length > n) {
+    let k = ids.length - 1;
+    for (let j = ids.length - 1; j >= 0; j--) if (untouched(state.players[ids[j]])) { k = j; break; }
+    ids.splice(k, 1);
+  }
+  return ids;
+}
+function clearDeltas() {
+  for (const k of Object.keys(deltas)) { clearTimeout(deltas[k].timer); delete deltas[k]; }
+}
+// Re-seat the game in progress: life, counters and commander damage travel with each player.
+function applyPlan(plan) {
+  const prev = state.players, to = {};
+  plan.forEach((old, i) => { if (old != null) to[old] = i; });
+  if (plan.length === prev.length && plan.every((old, i) => old === i)) return;
+  const names = new Set(), colors = new Set();
+  plan.forEach(old => { if (old != null) { prev[old].heads.forEach(h => names.add(h.name)); colors.add(prev[old].color); } });
+  state.players = plan.map((old, i) => {
+    if (old == null) return freshPlayer(i, names, colors);
+    const pl = prev[old], cmd = {};
+    for (const [k, v] of Object.entries(pl.cmd)) {
+      const [src, ck] = k.split(':');
+      if (to[src] != null) cmd[to[src] + ':' + ck] = v; // damage from a commander that has left the game is dropped
+    }
+    pl.id = i; pl.cmd = cmd;
+    return pl;
+  });
+  const moved = v => (v != null && to[v] != null ? to[v] : null);
+  state.monarch = moved(state.monarch); state.initiative = moved(state.initiative);
+  for (const en of state.log) en.pid = to[en.pid] != null ? to[en.pid] : -1;
+  state.undo = []; pending = null; // earlier snapshots are in the old seat order
+  clearDeltas();
+}
+function reseatGame(n, kind, drop) {
+  const s = state.settings, old = state.players.length;
+  applyPlan(seatPlan(old, tableKind(old), n, kind, keepers(n, drop)));
+  if (s.thg) s.teams = n; else s.count = n;
+  s.layout = kind; state.kind = kind;
+  save(); renderBoard();
+}
+const seatLimits = () => (state.settings.thg ? [2, 4] : [1, 8]);
+function addPlayer() {
+  const n = state.players.length + 1;
+  if (n <= seatLimits()[1]) reseatGame(n, bestKind(n));
+}
+function removePlayer(pid) {
+  const n = state.players.length - 1;
+  if (n >= seatLimits()[0]) reseatGame(n, bestKind(n, pid), pid);
+}
+function swapSeats(a, b) {
+  const plan = state.players.map((_, i) => (i === a ? b : i === b ? a : i));
+  applyPlan(plan);
+  save(); renderBoard();
+}
+
 function newGame() {
   const s = state.settings, n = seatCount(), heads = s.thg ? 2 : 1;
   const prev = state.players;
-  state.players = Array.from({ length: n }, (_, i) => {
-    const old = prev[i];
-    return {
+  const plan = prev.length ? seatPlan(prev.length, tableKind(prev.length), n, layoutKind(n), keepers(n)) : Array(n).fill(null);
+  const names = new Set(), colors = new Set();
+  for (const old of plan) {
+    if (old == null) continue;
+    colors.add(prev[old].color);
+    if (prev[old].heads.length === heads) prev[old].heads.forEach(h => names.add(h.name));
+  }
+  state.players = plan.map((old, i) => {
+    const fresh = old == null ? freshPlayer(i, names, colors) : null, was = fresh ? null : prev[old];
+    return fresh || {
       id: i,
-      heads: old && old.heads.length === heads ? old.heads
-        : Array.from({ length: heads }, (_, h) => ({ name: s.thg ? `P${i * 2 + h + 1}` : `Player ${i + 1}`, partner: false })),
-      color: old ? old.color : COLORS[i % 10],
-      bg: old ? old.bg : null,
-      life: s.life, cmd: {}, c: {},
+      heads: was.heads.length === heads ? was.heads : Array.from({ length: heads }, () => ({ name: spareName(names), partner: false })),
+      color: was.color, bg: was.bg, life: s.life, cmd: {}, c: {},
     };
   });
+  state.kind = layoutKind(n);
   clearGame();
 }
 function resetGame() {
@@ -96,7 +231,7 @@ function resetGame() {
   clearGame();
 }
 function clearGame() {
-  for (const k of Object.keys(deltas)) { clearTimeout(deltas[k].timer); delete deltas[k]; }
+  clearDeltas();
   state.monarch = state.initiative = null;
   state.day = '';
   state.log = []; state.undo = [];
@@ -283,6 +418,7 @@ function applyLayout() {
   const board = $('#board');
   if (!state.players.length) return;
   const L = currentLayout();
+  if (state.screen === 'game') state.kind = layoutKind(state.players.length);
   const fr = a => a.map(x => `minmax(0, ${x}fr)`).join(' ');
   board.style.gridTemplateColumns = fr(L.cols);
   board.style.gridTemplateRows = fr(L.rows);
@@ -402,7 +538,11 @@ function layoutButtons(container, n, onPick) {
     }
     if (L.blank) { const i = el('i', 'gap'); i.style.gridArea = `${L.blank[0] + 1} / ${L.blank[1] + 1}`; mini.append(i); }
     b.append(mini);
-    b.addEventListener('click', () => { state.settings.layout = kind; save(); onPick(); });
+    b.addEventListener('click', () => {
+      if (state.screen === 'game') reseatGame(state.players.length, kind); // people stay where they are sitting
+      else { state.settings.layout = kind; save(); }
+      onPick();
+    });
     kinds.append(b);
   }
   // which way the numbers face
@@ -613,14 +753,14 @@ function refresh() {
     // Chips are as big as the panel allows (easy to hit on a tablet) and shrink only when there are many.
     const H = panel.clientHeight, W = panel.clientWidth, GAP = 8;
     const wideFont = Math.max(W * 0.06, Math.min(W * 0.08, 17)); // what the panel's width leaves room for beside the life total
-    const prefH = Math.min(64, Math.max(30, Math.min(H * 0.17, W * 0.24, Math.min(26, wideFont) * 2.4)));
-    const fontFor = h => Math.min(26, Math.max(12, Math.min(h * 0.5, wideFont)));
+    const prefH = Math.min(76, Math.max(34, Math.min(H * 0.2, W * 0.26, Math.min(27, wideFont) * 2.8)));
+    const fontFor = h => Math.min(27, Math.max(12, Math.min(h * 0.5, wideFont)));
     const packedH = Math.max(26, Math.min(prefH, (H - 12 - (all.length - 1) * GAP) / all.length));
     // In a tall narrow panel the chips would sit on top of the centred life total, so there they
     // go above and below it instead. Judged on a three-digit total so they never jump mid-game.
     // Otherwise, if the total would still touch them, it is drawn a little smaller.
     const fullFont = Math.min(H * 0.4, W * 0.27);
-    const fitFont = (W / 2 - Math.min(W * 0.03, 16) - fontFor(prefH) * 4.2 - 6) / 0.9; // three digits are about 1.66em wide
+    const fitFont = (W / 2 - Math.min(W * 0.03, 16) - fontFor(prefH) * 4.4 - 6) / 0.9; // three digits are about 1.66em wide
     const split = fitFont < fullFont * 0.62 && H > W * 1.2;
     const chipH = split ? prefH : packedH, chipFont = fontFor(chipH);
     const lifeFont = split ? fullFont : Math.max(fullFont * 0.5, Math.min(fullFont, fitFont));
@@ -767,11 +907,34 @@ function show(screen) {
 }
 
 /* ---------- Menu sheet ---------- */
+let menuTab = 'dice';
+function showTab(tab) {
+  menuTab = tab;
+  $$('#menuTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $$('#menu .pane').forEach(pane => { pane.hidden = pane.dataset.pane !== tab; });
+}
+function playerButton(p) {
+  const b = el('button'), dot = el('i');
+  paint(dot, p);
+  b.append(dot, el('span', '', pname(p)));
+  return b;
+}
 function openMenu() {
+  showTab(menuTab);
+  const [least, most] = seatLimits(), n = state.players.length, who = state.settings.thg ? 'team' : 'player';
+  $('#addBtn').textContent = `Add a ${who}`; $('#addBtn').disabled = n >= most;
+  $('#removeToggle').textContent = `Remove a ${who}`; $('#removeToggle').disabled = n <= least;
+  const rl = $('#removeList'); rl.textContent = ''; rl.hidden = true;
+  for (const p of state.players) {
+    const b = playerButton(p);
+    b.addEventListener('click', () => confirmTap(b, () => { removePlayer(p.id); openMenu(); }));
+    rl.append(b);
+  }
   $('#undoBtn').disabled = !state.undo.length;
   $('#cmdLifeToggle').checked = state.settings.cmdLife;
   $$('#daySeg button').forEach(b => b.classList.toggle('on', b.dataset.day === state.day));
   layoutButtons($('#menuLayoutSeg'), state.players.length, () => { applyLayout(); openMenu(); });
+  $('#menuLayoutSeg').previousElementSibling.hidden = state.players.length < 2;
   const log = $('#log'); log.textContent = '';
   const entries = state.log.slice(-60).reverse();
   if (!entries.length) log.append(el('li', 'empty', 'Nothing yet.'));
@@ -790,7 +953,7 @@ function openMenu() {
   }
   $('#menu').hidden = false;
 }
-function closeSheets() { $('#menu').hidden = true; $('#edit').hidden = true; }
+function closeSheets() { $('#menu').hidden = true; $('#edit').hidden = true; hideKb(); }
 
 let rollTimer = 0;
 // One smooth motion from throw to rest: the lift, the spin and the shadow are separate layers that
@@ -846,13 +1009,105 @@ function rollOff() {
   state.players.forEach((p, i) => flash(p.id, rolls[i], rolls[i] === top ? 'Highest roll' : 'd20', rolls[i] === top, 6000));
 }
 function confirmTap(btn, action) {
+  const label = $('span', btn) || btn; // buttons with an icon keep it: only the wording changes
   if (btn.classList.contains('confirming')) {
-    clearTimeout(btn._t); btn.classList.remove('confirming'); btn.textContent = btn._label; action(); return;
+    clearTimeout(btn._t); btn.classList.remove('confirming'); label.textContent = btn._label; action(); return;
   }
-  btn._label = btn.textContent;
-  btn.textContent = 'Tap again';
+  btn._label = label.textContent;
+  label.textContent = 'Tap again';
   btn.classList.add('confirming');
-  btn._t = setTimeout(() => { btn.classList.remove('confirming'); btn.textContent = btn._label; }, 3000);
+  btn._t = setTimeout(() => { btn.classList.remove('confirming'); label.textContent = btn._label; }, 3000);
+}
+
+/* ---------- On-screen keyboard ----------
+   The device's own keyboard always rises from the bottom of the screen, which is upside down or sideways
+   for anyone sitting elsewhere. Text boxes in the player sheet turn it off (inputmode="none") and use this
+   one instead: it is part of the sheet, so it faces the player and sits at their edge of the table. */
+const KB_ROWS = { abc: ['qwertyuiop', 'asdfghjkl', '\u21e7zxcvbnm\u232b'], num: ['1234567890', "-'&.,!?:()", '\u232b'] };
+let kbTarget = null, kbShift = false, kbLayer = 'abc', kbTimer = 0;
+const isKbInput = t => !!t && !!t.matches && t.matches('#edit input[type=text]');
+const kbWantsShift = inp => kbLayer === 'abc' && !inp.form && /(^|\s)$/.test(inp.value.slice(0, inp.selectionStart == null ? inp.value.length : inp.selectionStart));
+function drawKb() {
+  const kb = $('#kb'); kb.textContent = '';
+  const key = (cls, text, kind) => { const k = el('div', 'key ' + cls, text); k.dataset.k = kind; return k; };
+  for (const row of KB_ROWS[kbLayer]) {
+    const r = el('div', 'kb-row');
+    for (const ch of row) {
+      if (ch === '\u21e7') r.append(key('wide' + (kbShift ? ' on' : ''), ch, 'shift'));
+      else if (ch === '\u232b') r.append(key('wide', ch, 'back'));
+      else r.append(key('', kbShift ? ch.toUpperCase() : ch, 'ch'));
+    }
+    kb.append(r);
+  }
+  const last = el('div', 'kb-row');
+  last.append(key('layer', kbLayer === 'abc' ? '123' : 'ABC', 'layer'), key('space', 'space', 'space'),
+    key('go', kbTarget && kbTarget.form ? 'Search' : 'Done', 'enter'));
+  kb.append(last);
+}
+function showKb(inp) {
+  kbTarget = inp; kbLayer = 'abc'; kbShift = kbWantsShift(inp);
+  drawKb();
+  $('#kb').hidden = false;
+  $('#editStage').classList.add('typing');
+  requestAnimationFrame(() => { if (kbTarget === inp) inp.scrollIntoView({ block: 'center' }); });
+}
+function hideKb() {
+  clearTimeout(kbTimer);
+  kbTarget = null;
+  $('#kb').hidden = true;
+  $('#editStage').classList.remove('typing');
+}
+function kbPress(kind, text) {
+  const inp = kbTarget;
+  if (!inp) return;
+  if (document.activeElement !== inp) inp.focus();
+  if (kind === 'shift') { kbShift = !kbShift; return drawKb(); }
+  if (kind === 'layer') { kbLayer = kbLayer === 'abc' ? 'num' : 'abc'; kbShift = kbWantsShift(inp); return drawKb(); }
+  if (kind === 'enter') {
+    if (inp.form) inp.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true })); else { inp.blur(); hideKb(); }
+    return;
+  }
+  let a = inp.selectionStart == null ? inp.value.length : inp.selectionStart, b = inp.selectionEnd == null ? a : inp.selectionEnd;
+  if (kind === 'back') {
+    if (a === b) a = Math.max(0, a - 1);
+    inp.setRangeText('', a, b, 'end');
+  } else {
+    if (inp.maxLength > 0 && inp.value.length - (b - a) + 1 > inp.maxLength) return;
+    inp.setRangeText(kind === 'space' ? ' ' : text, a, b, 'end');
+  }
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  const was = kbShift;
+  kbShift = kbWantsShift(inp);
+  if (was !== kbShift) drawKb();
+}
+function initKb() {
+  const kb = $('#kb');
+  const stop = () => clearTimeout(kbTimer);
+  kb.addEventListener('pointerdown', e => {
+    e.preventDefault(); // the text box keeps the focus and its caret
+    const k = e.target.closest('.key');
+    if (!k) return;
+    const kind = k.dataset.k, text = k.textContent;
+    if (kind === 'enter') return; // acts when the finger lifts (below), so the tap cannot fall through to whatever is underneath
+    k.classList.add('down');
+    setTimeout(() => k.classList.remove('down'), 130);
+    kbPress(kind, text);
+    stop();
+    if (kind === 'back') { // hold to keep deleting
+      const again = () => { kbPress('back'); kbTimer = setTimeout(again, 80); };
+      kbTimer = setTimeout(again, 420);
+    }
+  });
+  kb.addEventListener('mousedown', e => e.preventDefault());
+  kb.addEventListener('click', e => { const k = e.target.closest('.key'); if (k && k.dataset.k === 'enter') kbPress('enter'); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) kb.addEventListener(ev, stop);
+  document.addEventListener('focusin', e => { if (isKbInput(e.target)) showKb(e.target); });
+  document.addEventListener('selectionchange', () => { // moving the caret can change whether a capital comes next
+    if (!kbTarget) return;
+    const want = kbWantsShift(kbTarget);
+    if (want !== kbShift) { kbShift = want; drawKb(); }
+  });
+  document.addEventListener('focusout', () => setTimeout(() => { if (kbTarget && !isKbInput(document.activeElement)) hideKb(); }, 0));
 }
 
 /* ---------- Player edit sheet ---------- */
@@ -863,7 +1118,7 @@ function openEdit(pid) {
   const heads = $('#editHeads'); heads.textContent = '';
   p.heads.forEach((h, i) => {
     const name = el('input'); name.type = 'text'; name.maxLength = 16; name.value = h.name;
-    name.autocomplete = 'off'; name.placeholder = p.heads.length > 1 ? `Teammate ${i + 1}` : 'Name'; name.dataset.head = i;
+    name.autocomplete = 'off'; name.inputMode = 'none'; name.placeholder = p.heads.length > 1 ? `Teammate ${i + 1}` : 'Name'; name.dataset.head = i;
     heads.append(name);
     if (state.settings.commander) {
       const row = el('label', 'switch small'); row.style.marginTop = '0';
@@ -871,7 +1126,7 @@ function openEdit(pid) {
       row.append(cb, el('span', '', 'Two commanders (partner / background)'));
       const names = el('div', 'cmdnames'); names.hidden = !h.partner;
       ['A', 'B'].forEach((tag, j) => {
-        const inp = el('input'); inp.type = 'text'; inp.maxLength = 14; inp.autocomplete = 'off';
+        const inp = el('input'); inp.type = 'text'; inp.maxLength = 14; inp.autocomplete = 'off'; inp.inputMode = 'none';
         inp.placeholder = `Commander ${tag} (optional)`; inp.value = (h.cmdNames || [])[j] || '';
         inp.dataset.cmdName = `${i}:${j}`;
         names.append(inp);
@@ -890,15 +1145,70 @@ function openEdit(pid) {
   const rot = seatRotation(pid), stage = $('#editStage');
   stage.style.setProperty('--rot', rot + 'deg');
   stage.classList.toggle('side', Math.abs(rot) === 90);
+  profDeleting = false; $('#profMsg').textContent = '';
+  drawProfiles();
+  // seats: swap with someone, or leave the game
+  const row = $('#swapRow'); row.textContent = '';
+  for (const q of state.players) {
+    if (q.id === pid) continue;
+    const b = playerButton(q);
+    b.addEventListener('click', () => { const me = editing; commitEdit(); swapSeats(me, q.id); closeSheets(); });
+    row.append(b);
+  }
+  $('#seatBox').hidden = state.players.length < 2;
+  $('#removeBtn').hidden = state.players.length <= seatLimits()[0];
   $('#edit').hidden = false;
   markBackground();
+}
+/* profiles in the player sheet */
+let profDeleting = false;
+function drawProfiles() {
+  const box = $('#profiles'); box.textContent = '';
+  if (!profiles.length) { profDeleting = false; box.append(el('span', 'hint', 'None yet. Set a name and a background, then save them to reuse next time.')); }
+  for (const pr of profiles) {
+    const b = el('button', profDeleting ? 'del' : ''), dot = el('i');
+    paint(dot, pr);
+    b.append(dot, el('span', '', pr.name));
+    if (profDeleting) b.append(el('b', '', '\u2715'));
+    b.addEventListener('click', () => (profDeleting ? deleteProfile(pr) : useProfile(pr)));
+    box.append(b);
+  }
+  $('#profEdit').textContent = profDeleting ? 'Finished deleting' : 'Delete a profile';
+  $('#profEdit').disabled = !profiles.length;
+}
+function useProfile(pr) {
+  if (editing == null) return;
+  const p = state.players[editing], inp = $('#editHeads [data-head="0"]');
+  inp.value = pr.name; p.heads[0].name = pr.name;
+  p.color = pr.color;
+  setBackground(pr.bg || null);
+  const name = $(`#board .panel[data-pid="${editing}"] .namebtn`);
+  if (name) name.textContent = pname(p);
+  $('#profMsg').textContent = `Loaded ${pr.name}.`;
+}
+function saveProfile() {
+  if (editing == null) return;
+  const p = state.players[editing], name = $('#editHeads [data-head="0"]').value.trim();
+  if (!name) { $('#profMsg').textContent = 'Type a name first.'; return; }
+  const before = profiles.slice(), at = profiles.findIndex(x => x.name.toLowerCase() === name.toLowerCase());
+  const pr = { name, color: p.color, bg: p.bg || null };
+  if (at >= 0) profiles[at] = pr; else profiles.push(pr);
+  if (!saveProfiles()) { profiles = before; saveProfiles(); $('#profMsg').textContent = 'No room left to store that image. Delete a profile or use a smaller image.'; return; }
+  drawProfiles();
+  $('#profMsg').textContent = at >= 0 ? `Updated ${name}.` : `Saved ${name}.`;
+}
+function deleteProfile(pr) {
+  profiles = profiles.filter(x => x !== pr);
+  saveProfiles(); drawProfiles();
+  $('#profMsg').textContent = `Deleted ${pr.name}.`;
 }
 function commitEdit() {
   if (editing == null) return;
   const p = state.players[editing];
   $$('#editHeads [data-head]').forEach(inp => {
     const i = +inp.dataset.head;
-    p.heads[i].name = inp.value.trim() || (state.settings.thg ? `P${editing * 2 + i + 1}` : `Player ${editing + 1}`);
+    const others = new Set(state.players.flatMap(q => q.heads.filter(h => h !== p.heads[i]).map(h => h.name)));
+    p.heads[i].name = inp.value.trim() || spareName(others);
   });
   $$('#editHeads [data-partner]').forEach(cb => { p.heads[+cb.dataset.partner].partner = cb.checked; });
   $$('#editHeads [data-cmd-name]').forEach(inp => {
@@ -1078,6 +1388,7 @@ function init() {
     const n = +(e.target.dataset.count || 0);
     if (!n) return;
     if (s.thg) s.teams = n; else s.count = n;
+    if (state.players.length && state.players[0].heads.length === (s.thg ? 2 : 1)) s.layout = bestKind(n); // suggest the layout that keeps people in their seats
     modeDefaults(); renderSetup(); save();
   });
   $('#thgToggle').addEventListener('change', e => {
@@ -1143,6 +1454,14 @@ function init() {
   $('#bgFile').addEventListener('change', e => { uploadBackground(e.target.files[0]); e.target.value = ''; });
   $('#bgClear').addEventListener('click', () => setBackground(null));
   $('#artForm').addEventListener('submit', e => { e.preventDefault(); $('#artQuery').blur(); searchArt($('#artQuery').value.trim()); });
+
+  initKb();
+  $('#menuTabs').addEventListener('click', e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); });
+  $('#addBtn').addEventListener('click', () => { addPlayer(); openMenu(); });
+  $('#removeToggle').addEventListener('click', () => { const rl = $('#removeList'); rl.hidden = !rl.hidden; });
+  $('#profSave').addEventListener('click', saveProfile);
+  $('#profEdit').addEventListener('click', () => { profDeleting = !profDeleting; drawProfiles(); });
+  $('#removeBtn').addEventListener('click', e => confirmTap(e.currentTarget, () => { const me = editing; editing = null; removePlayer(me); closeSheets(); }));
 
   show(state.screen === 'game' && state.players.length ? 'game' : 'setup');
 
