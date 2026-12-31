@@ -1,6 +1,6 @@
 'use strict';
 
-const VERSION = '2026.12.29-2'; // bump with every release: the app compares this with the copy on the server
+const VERSION = '2026.12.31-1'; // bump with every release: the app compares this with the copy on the server
 const STORE_KEY = 'lifetracker.v2';
 const COLORS = [
   '#c0392b', '#2563a8', '#2e8b57', '#7d4bb3', '#c8621b', '#17858a', '#c2437a', '#55606e', '#a8860f', '#23262b',
@@ -1493,8 +1493,13 @@ function init() {
 
   // sheets: close via button or tapping the backdrop
   for (const scrim of $$('.scrim')) {
+    // A tap on the backdrop closes the sheet, but only if the touch began there: opening the keyboard
+    // resizes the sheet under the finger, and that same tap must not count as a tap outside it.
+    let downOn = null;
+    scrim.addEventListener('pointerdown', e => { downOn = e.target; });
     scrim.addEventListener('click', e => {
-      if (e.target !== scrim && e.target.id !== 'editStage' && !e.target.closest('[data-close]')) return;
+      const backdrop = e.target === scrim || e.target.id === 'editStage';
+      if (backdrop ? downOn !== e.target : !e.target.closest('[data-close]')) return;
       if (scrim.id === 'edit') commitEdit();
       closeSheets();
     });
